@@ -66,8 +66,16 @@ const uint8_t openpak_ksp_openpak[256] = {
 #define MAX_SETS 15
 #define BUILTIN_SETS 1
 
-static const char *const fs_hash[2] = {"34383ee799926340", "fdaf163288e10805"};   // FAT, exFAT
-static const uint32_t chunk[4] = {0x5550, 0x5590, 0x55D0, 0x5610};                // .rodata, 0x40 each
+// Supported FS KIPs: hekate KIP ID (first 8 bytes of SHA-256) and .rodata offset of the retail
+// KeySeedPackage signing modulus (four 0x40-byte chunks: base + c * 0x40).
+// Adding 23.5.0 FAT (01ed6b874c1fef41) and exFAT (7b902837f2002749) once their .rodata offset is
+// verified from a dump is a 2-line addition here plus openpak_ksp_firmware() and OPENPAK_KSP_FIRMWARE.
+static const struct ksp_target ksp_targets[] = {
+    {"34383ee799926340", 0x5550},   // 23.0.x FAT
+    {"fdaf163288e10805", 0x5550},   // 23.0.x exFAT
+};
+#define KSP_TARGET_COUNT ((int)(sizeof(ksp_targets) / sizeof(ksp_targets[0])))
+
 static const char marker[] = "# OpenPak Save Data Cloud";
 static const char patch_line[] = "." OPENPAK_KSP_PATCH "=";
 
@@ -112,11 +120,11 @@ static const char *eol_of(const uint8_t *s, size_t n) {
 
 // A section header as hekate's parsers see one: '[' in column 0.
 static bool header(const uint8_t *s, line_t l) { return l.end - l.at >= 2 && s[l.at] == '['; }
-// [FS:<one of our hashes>] — 0 FAT, 1 exFAT, -1 anything else.
-static int fs_header(const uint8_t *s, line_t l) {
+// [FS:<one of our hashes>] — index into targets, or -1 for anything else.
+static int fs_header(const uint8_t *s, line_t l, const struct ksp_target *targets, int target_count) {
     if (l.end - l.at != 21 || memcmp(s + l.at, "[FS:", 4) || s[l.at + 20] != ']') return -1;
-    for (int h = 0; h < 2; ++h)
-        if (!strncasecmp((const char *)s + l.at + 4, fs_hash[h], 16)) return h;
+    for (int h = 0; h < target_count; ++h)
+        if (!strncasecmp((const char *)s + l.at + 4, targets[h].hash, 16)) return h;
     return -1;
 }
 static bool ours(const uint8_t *s, line_t l) {
@@ -149,7 +157,12 @@ static int finish(buf_t *o, const uint8_t *s, size_t n, uint8_t **out, size_t *o
     return 1;
 }
 
-int openpak_ksp_patches_build(const uint8_t *s, size_t n, bool enable, uint8_t **out, size_t *out_size) {
+int openpak_ksp_patches_build_for(const uint8_t *s, size_t n, bool enable,
+                                  const struct ksp_target *targets, int target_count,
+                                  uint8_t **out, size_t *out_size) {
+    if (!targets || target_count <= 0) return -1;
+    for (int f = 0; f < target_count; ++f)
+        if (!targets[f].hash || strlen(targets[f].hash) != 16) return -1;
     if (!s) n = 0;
     if (!text(s, n)) return -1;
     line_t *l = NULL;
@@ -164,7 +177,7 @@ int openpak_ksp_patches_build(const uint8_t *s, size_t n, bool enable, uint8_t *
     }
     // A header of ours goes with our lines, unless something else still patches under it.
     for (int i = 0; i < count; ++i) {
-        if (fs_header(s, l[i]) < 0) continue;
+        if (fs_header(s, l[i], targets, target_count) < 0) continue;
         bool had = false, other = false;
         for (int j = i + 1; j < count && !header(s, l[j]); ++j) {
             if (drop[j]) had |= begins(s, lead(s, l[j]), l[j].end, patch_line);
@@ -177,12 +190,14 @@ int openpak_ksp_patches_build(const uint8_t *s, size_t n, bool enable, uint8_t *
         if (!drop[i]) put(&o, s + l[i].at, l[i].next - l[i].at);
     if (enable) {
         // What hekate will build for each FS: one set per run of same-named lines, per section.
-        int runs[2] = {0, 0}, h = -1;
+        int *runs = calloc((size_t)target_count, sizeof(int));
+        if (!runs) { free(o.b); result = -2; goto done; }
+        int h = -1;
         size_t name = 0, name_len = 0;
         bool named = false;
         for (int i = 0; i < count; ++i) {
             if (drop[i]) continue;
-            if (header(s, l[i])) { h = fs_header(s, l[i]); named = false; continue; }
+            if (header(s, l[i])) { h = fs_header(s, l[i], targets, target_count); named = false; continue; }
             if (h < 0 || l[i].end == l[i].at || s[l[i].at] != '.') continue;
             size_t e = l[i].at + 1;
             while (e < l[i].end && s[e] != '=') ++e;
@@ -190,19 +205,21 @@ int openpak_ksp_patches_build(const uint8_t *s, size_t n, bool enable, uint8_t *
             if (!named || len != name_len || memcmp(s + name, s + l[i].at + 1, len)) ++runs[h];
             name = l[i].at + 1; name_len = len; named = true;
         }
-        if (BUILTIN_SETS + runs[0] + 1 > MAX_SETS || BUILTIN_SETS + runs[1] + 1 > MAX_SETS) {
-            free(o.b); goto done;
-        }
+        bool overflow = false;
+        for (int f = 0; f < target_count; ++f)
+            if (BUILTIN_SETS + runs[f] + 1 > MAX_SETS) overflow = true;
+        free(runs);
+        if (overflow) { free(o.b); goto done; }
         const char *eol = eol_of(s, n);
         if (o.n && o.b[o.n - 1] != '\n') puts_(&o, eol);
         puts_(&o, marker); puts_(&o, " (openpak.nro): firmware 23.0.x FS trusts OpenPak's save transfer key."); puts_(&o, eol);
         puts_(&o, marker); puts_(&o, ": undo by selecting Nintendo in OpenPak, or delete these lines and every "
                               "kip1patch=" OPENPAK_KSP_PATCH " in bootloader/hekate_ipl.ini."); puts_(&o, eol);
-        for (int f = 0; f < 2; ++f) {
-            puts_(&o, "[FS:"); puts_(&o, fs_hash[f]); puts_(&o, "]"); puts_(&o, eol);
+        for (int f = 0; f < target_count; ++f) {
+            puts_(&o, "[FS:"); puts_(&o, targets[f].hash); puts_(&o, "]"); puts_(&o, eol);
             for (int c = 0; c < 4; ++c) {
                 char head[40];
-                snprintf(head, sizeof(head), "%s1:0x%04X:0x40:", patch_line, (unsigned)chunk[c]);
+                snprintf(head, sizeof(head), "%s1:0x%04X:0x40:", patch_line, (unsigned)(targets[f].base + (uint32_t)c * 0x40u));
                 puts_(&o, head);
                 hex(&o, openpak_ksp_retail + c * 0x40, 0x40); puts_(&o, ",");
                 hex(&o, openpak_ksp_openpak + c * 0x40, 0x40); puts_(&o, eol);
@@ -214,6 +231,10 @@ int openpak_ksp_patches_build(const uint8_t *s, size_t n, bool enable, uint8_t *
 done:
     free(l); free(drop);
     return result;
+}
+
+int openpak_ksp_patches_build(const uint8_t *s, size_t n, bool enable, uint8_t **out, size_t *out_size) {
+    return openpak_ksp_patches_build_for(s, n, enable, ksp_targets, KSP_TARGET_COUNT, out, out_size);
 }
 
 // key=value in column 0, as hekate's ini_parse splits it: the key is everything before '='.

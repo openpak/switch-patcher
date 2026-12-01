@@ -18,6 +18,13 @@ static int patches(const char *in, bool enable, char **out) {
     else if (out) *out = in ? strdup(in) : strdup("");
     return r;
 }
+static int patches_for(const char *in, bool enable, const struct ksp_target *targets, int count, char **out) {
+    uint8_t *o = NULL; size_t on = 0;
+    int r = openpak_ksp_patches_build_for((const uint8_t *)in, in ? strlen(in) : 0, enable, targets, count, &o, &on);
+    if (r == 1) { *out = malloc(on + 1); memcpy(*out, o, on); (*out)[on] = 0; free(o); }
+    else if (out) *out = in ? strdup(in) : strdup("");
+    return r;
+}
 static int boot(const char *in, bool enable, bool emummc, bool emu_enabled, char **out) {
     uint8_t *o = NULL; size_t on = 0;
     int r = openpak_ksp_boot_build((const uint8_t *)in, strlen(in), enable, emummc, emu_enabled, &o, &on);
@@ -101,9 +108,11 @@ int main(void) {
     assert(openpak_ksp_retail[0] & 0x80 && openpak_ksp_retail[255] & 1);
     assert(openpak_ksp_openpak[0] & 0x80 && openpak_ksp_openpak[255] & 1);
 
-    // Firmware gate: exactly the two versions whose FS the sections are cut for.
+    // Firmware gate: exactly the two versions whose FS the sections are cut for (23.5.0 stays off
+    // until its .rodata offset is verified from a dump).
     assert(openpak_ksp_firmware("23.0.0") && openpak_ksp_firmware("23.0.1"));
-    assert(!openpak_ksp_firmware("22.5.0") && !openpak_ksp_firmware("23.0.2") && !openpak_ksp_firmware("23.1.0"));
+    assert(!openpak_ksp_firmware("22.5.0") && !openpak_ksp_firmware("23.0.2") && !openpak_ksp_firmware("23.1.0") &&
+           !openpak_ksp_firmware("23.5.0"));
     assert(!openpak_ksp_firmware("") && !openpak_ksp_firmware(NULL) && !openpak_ksp_firmware("23.0"));
 
     // --- patches.ini: add to nothing.
@@ -225,7 +234,70 @@ int main(void) {
         assert(patches(sets, true, &o) == -1); free(o);
         assert(patches(sets, false, &o) == 0); free(o);                 // nothing of ours: nothing to do
     }
-    printf("ksp: patches.ini add, hekate-applied, idempotent, remove byte-for-byte, others' sections kept, malformed refused\n");
+    // --- generalized multi-firmware target table: per-target .rodata base offsets, >2 targets.
+    {
+        static const struct ksp_target multi[4] = {
+            {"34383ee799926340", 0x5550},
+            {"fdaf163288e10805", 0x5550},
+            {"01ed6b874c1fef41", 0x6120},
+            {"7b902837f2002749", 0x12340},
+        };
+        static const struct ksp_target bad_hash[1] = {{"short", 0x5550}};
+        assert(patches_for(NULL, true, NULL, 1, &o) == -1); free(o);
+        assert(patches_for(NULL, true, multi, 0, &o) == -1); free(o);
+        assert(patches_for(NULL, true, bad_hash, 1, &o) == -1); free(o);
+
+        assert(patches_for(NULL, true, multi, 4, &o) == 1);
+        assert(strstr(o, "[FS:34383ee799926340]\n.openpak_ksp=1:0x5550:0x40:A79287C2"));
+        assert(strstr(o, "[FS:fdaf163288e10805]\n.openpak_ksp=1:0x5550:0x40:A79287C2"));
+        assert(strstr(o, "[FS:01ed6b874c1fef41]\n.openpak_ksp=1:0x6120:0x40:A79287C2"));
+        assert(strstr(o, ".openpak_ksp=1:0x61E0:0x40:"));
+        assert(strstr(o, "[FS:7b902837f2002749]\n.openpak_ksp=1:0x12340:0x40:A79287C2"));
+        assert(strstr(o, ".openpak_ksp=1:0x12400:0x40:"));
+        int mlines = 0;
+        for (char *p = o, *e; *p; p = e + 1) {
+            e = strchr(p, '\n'); assert(e);
+            assert(e - p <= 510);
+            ++mlines;
+        }
+        assert(mlines == 3 + 4 * 5);
+        // Apply to every target at its own .rodata base offset; verify zero collateral.
+        for (int t = 0; t < 4; ++t) {
+            size_t ro_size = multi[t].base + 0x1000;
+            uint8_t *sec[3];
+            for (int i = 0; i < 3; ++i) { sec[i] = malloc(ro_size); memset(sec[i], 0x5a + i, ro_size); }
+            memcpy(sec[1] + multi[t].base, openpak_ksp_retail, 256);
+            uint8_t *before = malloc(ro_size); memcpy(before, sec[1], ro_size);
+            assert(hekate_apply(o, multi[t].hash, "openpak_ksp", sec) == 4);
+            assert(!memcmp(sec[1] + multi[t].base, openpak_ksp_openpak, 256));
+            assert(!memcmp(sec[1], before, multi[t].base) &&
+                   !memcmp(sec[1] + multi[t].base + 0x100, before + multi[t].base + 0x100, ro_size - (multi[t].base + 0x100)));
+            assert(hekate_apply(o, multi[t].hash, "openpak_ksp", sec) == 4);
+            memset(sec[1] + multi[t].base + 0x80, 0, 4);
+            assert(hekate_apply(o, multi[t].hash, "openpak_ksp", sec) == -1);
+            for (int i = 0; i < 3; ++i) free(sec[i]);
+            free(before);
+        }
+        // Round-trip idempotency and full removal.
+        assert(patches_for(o, true, multi, 4, &o2) == 0); free(o2);
+        assert(patches_for(o, false, multi, 4, &o2) == 1 && !strcmp(o2, "")); free(o2);
+        // User sigpatches under a later target stay byte-for-byte intact.
+        const char *muser = "[FS:01ed6b874c1fef41]\n.nosigchk=0:0x100:0x4:01020304,1F2003D5\n";
+        assert(patches_for(muser, true, multi, 4, &o2) == 1);
+        assert(!strncmp(o2, muser, strlen(muser)));
+        char *o3 = NULL;
+        assert(patches_for(o2, true, multi, 4, &o3) == 0); free(o3);
+        assert(patches_for(o2, false, multi, 4, &o3) == 1 && !strcmp(o3, muser)); free(o3);
+        free(o2);
+        // Collision check on target #3 (index 2): 13 user sets fit, 14 overflow hekate's 16-set limit.
+        char msets[4096] = "[FS:01ed6b874c1fef41]\n";
+        for (int i = 0; i < 13; ++i) sprintf(msets + strlen(msets), ".p%d=0:0x0:0x1:00,01\n", i);
+        assert(patches_for(msets, true, multi, 4, &o2) == 1); free(o2);
+        strcat(msets, ".p13=0:0x0:0x1:00,01\n");
+        assert(patches_for(msets, true, multi, 4, &o2) == -1); free(o2);
+        free(o);
+    }
+    printf("ksp: patches.ini add, multi-target table, hekate-applied, idempotent, remove byte-for-byte, others' sections kept, malformed refused\n");
 
     // --- hekate_ipl.ini.
     const char *ipl =
@@ -331,10 +403,18 @@ int main(void) {
     const char *fw[2][2] = {{"0100000000000819", "34383ee799926340"}, {"010000000000081b", "fdaf163288e10805"}};
     for (int h = 0; h < 2; ++h) {
         size_t kn = 0, bn = 0;
-        snprintf(path, sizeof(path), "../../scratch/home/openpak-firmware-audit-23.0.x/fs/%s/kips/FS.kip1", fw[h][0]);
+        snprintf(path, sizeof(path), "../../../../scratch/home/openpak-firmware-audit-23.0.x/fs/%s/kips/FS.kip1", fw[h][0]);
         uint8_t *kip = slurp(path, &kn);
-        snprintf(path, sizeof(path), "../../scratch/home/openpak-firmware-audit-23.0.x/fs/%s/FS.bin", fw[h][0]);
+        if (!kip) {
+            snprintf(path, sizeof(path), "../../scratch/home/openpak-firmware-audit-23.0.x/fs/%s/kips/FS.kip1", fw[h][0]);
+            kip = slurp(path, &kn);
+        }
+        snprintf(path, sizeof(path), "../../../../scratch/home/openpak-firmware-audit-23.0.x/fs/%s/FS.bin", fw[h][0]);
         uint8_t *bin = slurp(path, &bn);
+        if (!bin) {
+            snprintf(path, sizeof(path), "../../scratch/home/openpak-firmware-audit-23.0.x/fs/%s/FS.bin", fw[h][0]);
+            bin = slurp(path, &bn);
+        }
         if (!kip || !bin) { printf("SKIP: FS %s dumps (not in the workspace)\n", fw[h][1]); free(kip); free(bin); continue; }
         sha_hex(kip, kn, hexd);
         assert(!strncmp(hexd, fw[h][1], 16));                           // hekate's KIP id for this section

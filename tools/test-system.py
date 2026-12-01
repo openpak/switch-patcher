@@ -24,17 +24,16 @@ parser.add_argument('--package3',type=Path,
                     default=local(scratch/'ams-1.12.1/sd/atmosphere/package3'))
 # No default: the package that booted (package3-openpak-store-dnsfix) predates the bsd_mitm ip-redirect KIP; pass --store-package3 once a build with it has booted.
 parser.add_argument('--store-package3',type=Path,default=None)
-# Store packages earlier releases wrote, both booted on hardware: 0.3.15-0.3.17 (1.11.2) and
-# 0.3.18-0.3.19 (1.12.0 without the dns.mitm fix). An upgrade replaces either.
-OLD_STORE={'4e2ac49bb8547c8d17af1ebcc092d60a3c4932a7c31ee2e2bd06113e619530e2':scratch/'hbstore/pkg3/package3-openpak-store',
-           'eff03265fe175feb424c0d7e42726b13f5ef8eb93824e91ce1556f69175815ca':scratch/'hbstore/pkg3/package3-openpak-store-1.12.0',
-           # an earlier 1.12.1 build, off the console 2026-10-27: recognised by structure, not by hash
-           'c1fe81136e3def1f989a688296362260dd05f1408bc4a35b6cb4e75f17d46265':scratch/'hbstore/pkg3/package3-openpak-1.12.1-earlier'}
+# Store packages earlier releases wrote: 0.3.15-0.3.17 (1.11.2, age 2), 0.3.18-0.3.19 (1.12.0,
+# age 1), 0.3.20-0.3.27 (1.12.0 dnsfix, age 1), and 0.3.28-0.3.29 (1.12.1 pre-bsd_mitm, age 1).
+# An upgrade replaces any of them.
+OLD_STORE={'4e2ac49bb8547c8d17af1ebcc092d60a3c4932a7c31ee2e2bd06113e619530e2':(2,scratch/'hbstore/pkg3/package3-openpak-store'),
+           'eff03265fe175feb424c0d7e42726b13f5ef8eb93824e91ce1556f69175815ca':(1,scratch/'hbstore/pkg3/package3-openpak-store-1.12.0'),
+           '175f94de55aa4cf1f704cd110c4339617df0a339537033502b9bce9cde2e031f':(1,scratch/'hbstore/pkg3/package3-openpak-store-dnsfix'),
+           'c1fe81136e3def1f989a688296362260dd05f1408bc4a35b6cb4e75f17d46265':(1,scratch/'hbstore/pkg3/package3-openpak-1.12.1-earlier')}
 a=parser.parse_args()
-# What the builder makes from the official 1.12.0 package (sha 3cc9d6ca…): ams_mitm alone, as every
-# build before store trust wrote it, and ams_mitm + Loader + fusee. The 1.11.2 store package of the
-# same build booted on hardware and launched a store title (2026-10-04). This one adds upstream's
-# firmware-23 dns.mitm fix with OpenPak's correction (tools/atmosphere-dns-*.patch); booted on 23.0.1 hardware 2026-10-07.
+# What the builder makes from the official 1.12.1 package (sha 94c2e6f7…): ams_mitm alone, and
+# ams_mitm (with bsd_mitm) + Loader + fusee (shipped in v0.3.30-v0.3.34).
 PREVIOUS_SHA='f958555e23551afdfec0412fa364d990282e6c0a9fe421ebfa2a4cebaccb4e8f'
 STORE_SHA='e008784e6960390fdee3ad27e34cc1ce91305fa161c0bf3cce5250f3d9673ae8'
 with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
@@ -55,6 +54,8 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
     api.openpak_store_replace.argtypes=[c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t,c.POINTER(c.c_void_p),c.POINTER(c.c_size_t)]
     api.openpak_package_build.restype=c.c_bool
     api.openpak_package_build.argtypes=[c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t]
+    api.openpak_package_outdated.restype=c.c_int
+    api.openpak_package_outdated.argtypes=[]
     api.openpak_boot_build.restype=c.c_bool
     api.openpak_boot_build.argtypes=[c.c_void_p,c.c_size_t,c.POINTER(c.c_void_p),c.POINTER(c.c_size_t)]
     libc=c.CDLL(None);libc.free.argtypes=[c.c_void_p]
@@ -436,15 +437,29 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
             assert not api.openpak_system_install(err,256)
             assert err.value==b'OpenPak boot package changed; existing file preserved',err.value
             assert alternate.read_bytes()==foreign and boot.read_bytes()==boot_expected
-        # The packages earlier releases wrote are OpenPak's too: replaced, not preserved.
-        for want,path in OLD_STORE.items():
+        # The packages earlier releases wrote are OpenPak's too: replaced, not preserved, and
+        # openpak_package_outdated() reports the expected age so launch warnings stay accurate.
+        for want,(expected_age,path) in OLD_STORE.items():
             if not path.is_file():
                 print('SKIP: upgrade from store package %s… (none in the workspace)'%want[:8]);continue
             old=path.read_bytes();assert hashlib.sha256(old).hexdigest()==want
             alternate.write_bytes(old)
+            assert api.openpak_package_outdated()==expected_age,(want[:8],api.openpak_package_outdated(),expected_age)
             assert api.openpak_system_install(err,256),err.value
             assert alternate.read_bytes()==store
+            assert api.openpak_package_outdated()==0
+        # Structural recognition (package_is_ours) for an unlisted 1.12.1 rebuild: flip a byte in
+        # ams_mitm's segment body so its hash is unknown to openpak_package_outdated(), yet
+        # rebuilding it with the current 1.12.1 modules yields today's package byte for byte.
+        alt_kip=bytearray(kip);alt_kip[0x100]^=1
+        alt_buf=c.create_string_buffer(original,len(original))
+        assert api.openpak_package_build(alt_buf,len(original),bytes(alt_kip),len(alt_kip),loader,len(loader),fusee,len(fusee))
+        alternate.write_bytes(alt_buf.raw[:len(original)])
+        assert api.openpak_package_outdated()==0
+        assert api.openpak_system_install(err,256),err.value
+        assert alternate.read_bytes()==store
         alternate.write_bytes(previous)
+        assert api.openpak_package_outdated()==0
         assert api.openpak_system_install(err,256),err.value
         # Disable after the upgrade: the boot entry goes back, package3 untouched, the inactive
         # store package kept and reused as it is on the next enable.

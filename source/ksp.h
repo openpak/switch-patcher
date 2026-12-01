@@ -23,13 +23,26 @@ extern const uint8_t openpak_ksp_openpak[256];
 // (FAT 34383ee799926340, exFAT fdaf163288e10805 — SHA-256 of the KIP, first 8 bytes).
 bool openpak_ksp_firmware(const char *display_version);
 
-// bootloader/patches.ini. enable: OpenPak's two [FS:…] sections at the end of the file, any earlier
+// One FS KIP target: its 16-hex-char hekate KIP ID and the .rodata offset of the 256-byte retail
+// KeySeedPackage signing modulus (emitted as four 0x40-byte chunks: base + i * 0x40).
+struct ksp_target {
+    const char *hash;
+    uint32_t base;
+};
+
+// bootloader/patches.ini. enable: OpenPak's [FS:…] sections at the end of the file, any earlier
 // copy of them taken out first; disable: OpenPak's lines taken out, with any [FS:…] header that held
 // only them. Every other line keeps its bytes. source may be NULL (no file).
 // 1: *out is the new file (may be empty); 0: already so; -1: refused, the file is not one hekate
 // reads as written (a NUL, a line over 511 bytes, over 64 KiB) or our set would overflow hekate's
 // 16 patch sets per KIP; -2: out of memory.
 int openpak_ksp_patches_build(const uint8_t *source, size_t size, bool enable, uint8_t **out, size_t *out_size);
+
+// Same transformation against an explicit target table (used by openpak_ksp_patches_build and host
+// tests verifying multi-firmware tables with distinct per-target .rodata offsets).
+int openpak_ksp_patches_build_for(const uint8_t *source, size_t size, bool enable,
+                                  const struct ksp_target *targets, int target_count,
+                                  uint8_t **out, size_t *out_size);
 
 // bootloader/hekate_ipl.ini. enable: kip1patch=openpak_ksp on the line after pkg3=/fss0=
 // atmosphere/package3[-openpak] in every launch entry that boots the MMC this runs on (emummc: the

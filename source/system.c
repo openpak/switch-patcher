@@ -553,16 +553,36 @@ static bool package_is_ours(const char *file,const uint8_t *kip,size_t kn,const 
     free(b);return ok;
 }
 
-// The packages earlier builds wrote. They are OpenPak's own, so a rebuild may replace them.
-// 2: from Atmosphere 1.11.2, ams_mitm alone (0.3.1-0.3.14) or with store trust (0.3.15-0.3.17).
-// 1: from Atmosphere 1.12.0: without the firmware-23 dns.mitm fix (0.3.18-0.3.19) or with OpenPak's own (0.3.20-0.3.27).
+// The packages earlier builds wrote. They are OpenPak's own, so a rebuild may replace them even
+// across an Atmosphere base bump (package_is_ours() only matches packages built from the *current*
+// official package3, so any shipped package3-openpak from a prior Atmosphere release must be
+// listed here before bumping the base).
+//
+// 2: Atmosphere 1.11.2 — ams_mitm alone (v0.3.1-v0.3.14) or with store trust (v0.3.15-v0.3.17).
+// 1: Atmosphere 1.12.0 — ams_mitm alone / without the fw 23 dns.mitm fix (v0.3.18-v0.3.19) or
+//    with OpenPak's dns.mitm fix (v0.3.20-v0.3.27).
+//    Atmosphere 1.12.1 pre-bsd_mitm (v0.3.28-v0.3.29, ams_mitm sha256 258f9025...): store trust
+//    (c1fe8113...) and ams_mitm-only (9e39d8a9...).
+//
+// Currently active Atmosphere 1.12.1 (v0.3.30-v0.3.34, with bsd_mitm, ams_mitm sha256 2787e80b...,
+// built from official 1.12.1 package3 94c2e6f7e438571c51964b2d730c6cc7ab5557e19b2fd0315878c004dd8d56a6):
+//   store trust:   e008784e6960390fdee3ad27e34cc1ce91305fa161c0bf3cce5250f3d9673ae8
+//   ams_mitm-only: f958555e23551afdfec0412fa364d990282e6c0a9fe421ebfa2a4cebaccb4e8f
+// Move these two hashes into the table below when bumping the required Atmosphere base to 1.12.2.
 int openpak_package_outdated(void) {
+    static const struct { const char *sha256; int age; } known[] = {
+        {"5567550fc47a48547f169615fbebc9a6cb702af45bab549b31e1bf678447c467", 2}, // 1.11.2 ams_mitm (v0.3.1-v0.3.14)
+        {"4e2ac49bb8547c8d17af1ebcc092d60a3c4932a7c31ee2e2bd06113e619530e2", 2}, // 1.11.2 store (v0.3.15-v0.3.17)
+        {"12f5eb5225d42ba1f08b285c4b07956c66d32e57b871874b6e5b222c2934b41a", 1}, // 1.12.0 ams_mitm (v0.3.18-v0.3.19)
+        {"eff03265fe175feb424c0d7e42726b13f5ef8eb93824e91ce1556f69175815ca", 1}, // 1.12.0 store (v0.3.18-v0.3.19)
+        {"175f94de55aa4cf1f704cd110c4339617df0a339537033502b9bce9cde2e031f", 1}, // 1.12.0 dnsfix (v0.3.20-v0.3.27)
+        {"9e39d8a9704a1c5e1e67ec16514bf6ce1f0929e020c1cca59bc11b398fb124ad", 1}, // 1.12.1 ams_mitm pre-bsd_mitm (v0.3.28-v0.3.29)
+        {"c1fe81136e3def1f989a688296362260dd05f1408bc4a35b6cb4e75f17d46265", 1}, // 1.12.1 store pre-bsd_mitm (v0.3.28-v0.3.29)
+    };
     size_t n=0;uint8_t *b=read_file(OPENPAK_PACKAGE,&n,false);if(!b)return 0;
-    int age=fingerprint(b,n,"5567550fc47a48547f169615fbebc9a6cb702af45bab549b31e1bf678447c467") ||
-            fingerprint(b,n,"4e2ac49bb8547c8d17af1ebcc092d60a3c4932a7c31ee2e2bd06113e619530e2") ? 2 :
-            fingerprint(b,n,"12f5eb5225d42ba1f08b285c4b07956c66d32e57b871874b6e5b222c2934b41a") ||
-            fingerprint(b,n,"eff03265fe175feb424c0d7e42726b13f5ef8eb93824e91ce1556f69175815ca") ||
-            fingerprint(b,n,"175f94de55aa4cf1f704cd110c4339617df0a339537033502b9bce9cde2e031f") ? 1 : 0;
+    int age=0;
+    for(size_t i=0;i<sizeof(known)/sizeof(known[0]);++i)
+        if(fingerprint(b,n,known[i].sha256)) { age=known[i].age;break; }
     free(b);return age;
 }
 

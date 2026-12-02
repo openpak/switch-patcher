@@ -6,7 +6,7 @@
 
 // Installing on another version is refused outright. Removal is allowed on any firmware, so a
 // console updated after installing can always clean up.
-#define OPENPAK_FIRMWARE "22.5.0, 23.0.0 or 23.0.1"   // for messages
+#define OPENPAK_FIRMWARE "22.5.0, 23.0.0, 23.0.1 or 23.5.0"   // for messages
 
 // Pure predicate on a display version string ("22.5.0"): host-testable, no
 // system calls. True only for an exact supported version.

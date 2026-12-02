@@ -3,6 +3,14 @@
 Generated from git history on 2026-09-15. `git log` stays the source
 of truth; this file is the readable summary.
 
+## v0.3.35 — 2026-12-02 (firmware 23.5.0 / Atmosphère 1.12.2)
+
+- Firmware **23.5.0** support (preserving **22.5.0, 23.0.0 and 23.0.1**):
+  - Atmosphère **1.12.2** boot package (`ams_mitm-1.12.2.kip`, `loader-1.12.2.kip`, `fusee-1.12.2.bin` with post-tag `3e8915011e` FAT32 nogc fix and `FsVersion_23_5_0` / `_Exfat` store-trust rows). Recognises all prior 1.12.1 packages (`v0.3.28`–`v0.3.34`) as out of date for clean upgrades.
+  - Save Data Cloud (`source/ksp.c`): generalized to a multi-firmware FS KIP table and added 23.5.0 FAT (`01ed6b874c1fef41`) and exFAT (`7b902837f2002749`) entries (`.rodata` `0x5550`, verified against all four real FS KIPs).
+  - News / BCAT (`romfs/patches/exefs_patches/`): added the three 23.5.0 `bcat` (`4D80DF3395AEEF4E747EF9733A6AD246C8F384CE`) IPS patches (`openpak_bcat_key`, `openpak_news_list_no_dauth`, `openpak_news_no_dauth`).
+  - `tools/fetch-patches.py`: replaced retired 404 SSL patch URL with `swipc_patches.json` + NSO0 pattern generator.
+
 ## v0.3.34 — 2026-11-04
 
 - tools: the two Atmosphère dns.mitm patches are gone; 1.12.1 ships the firmware-23 fix upstream and the

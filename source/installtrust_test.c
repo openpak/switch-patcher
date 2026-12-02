@@ -9,10 +9,12 @@ int main(void) {
     assert(openpak_firmware_is_supported("22.5.0"));
     assert(openpak_firmware_is_supported("23.0.0"));
     assert(openpak_firmware_is_supported("23.0.1"));
+    assert(openpak_firmware_is_supported("23.5.0"));
     assert(!openpak_firmware_is_supported(OPENPAK_FIRMWARE));
     assert(!openpak_firmware_is_supported("22.4.0"));
     assert(!openpak_firmware_is_supported("22.5.1"));
     assert(!openpak_firmware_is_supported("23.0.2"));
+    assert(!openpak_firmware_is_supported("23.5.1"));
     assert(!openpak_firmware_is_supported("23.0"));
     assert(!openpak_firmware_is_supported(""));
     assert(!openpak_firmware_is_supported(NULL));

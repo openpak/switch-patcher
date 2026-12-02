@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Save Data Cloud: firmware 23.0.x's FS accepts key-seed packages signed with OpenPak's key
+// Save Data Cloud: firmware 23.0.x/23.5.0's FS accepts key-seed packages signed with OpenPak's key
 // (docs/save-data-cloud.md). hekate patches the FS KIP at every boot from bootloader/patches.ini
 // when the launch entry asks for it with kip1patch=openpak_ksp; that works the same under stock
 // Atmosphère, which is why this route is the durable one.
@@ -12,15 +12,16 @@
 #include <stdint.h>
 
 #define OPENPAK_KSP_PATCH "openpak_ksp"     // the hekate patch-set name (lowercase: hekate compares it so)
-#define OPENPAK_KSP_FIRMWARE "23.0.0 or 23.0.1"
+#define OPENPAK_KSP_FIRMWARE "23.0.0, 23.0.1 or 23.5.0"
 
 // FS .rodata, the prod KeySeedPackage-signing modulus (RSA-2048, e = 65537, big endian): retail,
-// as both 23.0.x FS builds carry it, and OpenPak's. Both are public keys.
+// as all four FS builds carry it, and OpenPak's. Both are public keys.
 extern const uint8_t openpak_ksp_retail[256];
 extern const uint8_t openpak_ksp_openpak[256];
 
 // The firmwares whose FS this patch is cut for: 23.0.0 and 23.0.1 ship the same two FS KIPs
-// (FAT 34383ee799926340, exFAT fdaf163288e10805 — SHA-256 of the KIP, first 8 bytes).
+// (FAT 34383ee799926340, exFAT fdaf163288e10805), 23.5.0 two more (FAT 01ed6b874c1fef41,
+// exFAT 7b902837f2002749 — SHA-256 of the KIP, first 8 bytes).
 bool openpak_ksp_firmware(const char *display_version);
 
 // One FS KIP target: its 16-hex-char hekate KIP ID and the .rodata offset of the 256-byte retail

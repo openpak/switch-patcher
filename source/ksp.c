@@ -10,11 +10,13 @@
 #include <string.h>
 #include <strings.h>
 
-// Retail KSP signing modulus: FS 23.0.x .rodata 0x5550 (FAT 0x1e4550,
-// exFAT 0x1ef550). Configuration selector 1 on retail hardware copies this
-// modulus to cryptoConfig+0x100. The adjacent 0x5450 slot is the development
-// key; v0.3.21/v0.3.22 incorrectly patched it. Confirmed from the running
-// retail exFAT FS configuration on 2026-10-11; see docs/save-data-cloud.md.
+// Retail KSP signing modulus: FS 23.0.x and 23.5.0 .rodata 0x5550 (mapped FAT
+// 0x1e4550, exFAT 0x1ef550, both versions). Configuration selector 1 on retail
+// hardware copies this modulus to cryptoConfig+0x100. The adjacent 0x5450 slot
+// is the development key; v0.3.21/v0.3.22 incorrectly patched it. Confirmed from
+// the running retail exFAT FS configuration on 2026-10-11; see
+// docs/save-data-cloud.md. The 23.5.0 offset is dump-verified (unique in image,
+// both variants).
 // This public source key is checked by hekate before any replacement.
 // SHA-256 890787079a7630de1555a806d8502e02771286f0836b844cc752bfaa544dc0e6.
 const uint8_t openpak_ksp_retail[256] = {
@@ -68,11 +70,11 @@ const uint8_t openpak_ksp_openpak[256] = {
 
 // Supported FS KIPs: hekate KIP ID (first 8 bytes of SHA-256) and .rodata offset of the retail
 // KeySeedPackage signing modulus (four 0x40-byte chunks: base + c * 0x40).
-// Adding 23.5.0 FAT (01ed6b874c1fef41) and exFAT (7b902837f2002749) once their .rodata offset is
-// verified from a dump is a 2-line addition here plus openpak_ksp_firmware() and OPENPAK_KSP_FIRMWARE.
 static const struct ksp_target ksp_targets[] = {
     {"34383ee799926340", 0x5550},   // 23.0.x FAT
     {"fdaf163288e10805", 0x5550},   // 23.0.x exFAT
+    {"01ed6b874c1fef41", 0x5550},   // 23.5.0 FAT
+    {"7b902837f2002749", 0x5550},   // 23.5.0 exFAT
 };
 #define KSP_TARGET_COUNT ((int)(sizeof(ksp_targets) / sizeof(ksp_targets[0])))
 
@@ -80,7 +82,7 @@ static const char marker[] = "# OpenPak Save Data Cloud";
 static const char patch_line[] = "." OPENPAK_KSP_PATCH "=";
 
 bool openpak_ksp_firmware(const char *v) {
-    return v && (!strcmp(v, "23.0.0") || !strcmp(v, "23.0.1"));
+    return v && (!strcmp(v, "23.0.0") || !strcmp(v, "23.0.1") || !strcmp(v, "23.5.0"));
 }
 
 typedef struct { size_t at, end, next; } line_t;   // [at,end): the text, no "\r\n"; next: the line after
@@ -212,7 +214,7 @@ int openpak_ksp_patches_build_for(const uint8_t *s, size_t n, bool enable,
         if (overflow) { free(o.b); goto done; }
         const char *eol = eol_of(s, n);
         if (o.n && o.b[o.n - 1] != '\n') puts_(&o, eol);
-        puts_(&o, marker); puts_(&o, " (openpak.nro): firmware 23.0.x FS trusts OpenPak's save transfer key."); puts_(&o, eol);
+        puts_(&o, marker); puts_(&o, " (openpak.nro): firmware 23.0.x/23.5.0 FS trusts OpenPak's save transfer key."); puts_(&o, eol);
         puts_(&o, marker); puts_(&o, ": undo by selecting Nintendo in OpenPak, or delete these lines and every "
                               "kip1patch=" OPENPAK_KSP_PATCH " in bootloader/hekate_ipl.ini."); puts_(&o, eol);
         for (int f = 0; f < target_count; ++f) {

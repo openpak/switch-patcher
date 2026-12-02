@@ -85,6 +85,30 @@ if os.path.exists(key23):
     check(len(k23) == 1 and k23[0][0] == 0x225254 and k23[0][1] == k22[0][1],
           "bcat_key 23.x must write the same OpenPak modulus at 0x225254")
 
+# 1c. The same three patches for 23.5.0's bcat (4D80DF3395AEEF4E...): the code
+# layout is unchanged, so both edge-token skips sit at the 23.0.x offsets; the
+# key moved with .rodata (+0x1000 to 0x226254). Same OpenPak modulus everywhere.
+BCAT_235 = "4D80DF3395AEEF4E747EF9733A6AD246C8F384CE" + "0" * 24
+check(len(BCAT_235) == 64, f"BCAT_235 build id must be 64 hex chars, got {len(BCAT_235)}")
+list235 = os.path.join(ROOT, "romfs/patches/exefs_patches/openpak_news_list_no_dauth", BCAT_235 + ".ips")
+check(os.path.exists(list235), "news_list_no_dauth 23.5.0 IPS missing")
+if os.path.exists(list235):
+    got = {off: data for off, data in parse_ips(list235)}
+    want = {0x118068: bytes.fromhex("1f000039e0031f2a"), 0x11b350: bytes.fromhex("1f000039e0031f2a")}
+    check(got == want, f"news_list_no_dauth 23.5.0 records {got!r} != {want!r}")
+dauth235 = os.path.join(ROOT, "romfs/patches/exefs_patches/openpak_news_no_dauth", BCAT_235 + ".ips")
+check(os.path.exists(dauth235), "news_no_dauth 23.5.0 IPS missing")
+if os.path.exists(dauth235):
+    recs = parse_ips(dauth235)
+    check(recs == [(0x100074, bytes.fromhex("bf020039e0031f2a"))], f"news_no_dauth 23.5.0 record unexpected: {recs!r}")
+key235 = os.path.join(ROOT, "romfs/patches/exefs_patches/openpak_bcat_key", BCAT_235 + ".ips")
+check(os.path.exists(key235), "bcat_key 23.5.0 IPS missing")
+if os.path.exists(key235):
+    k22 = parse_ips(os.path.join(ROOT, "romfs/patches/exefs_patches/openpak_bcat_key", BCAT_BUILD + ".ips"))
+    k235 = parse_ips(key235)
+    check(len(k235) == 1 and k235[0][0] == 0x226254 and k235[0][1] == k22[0][1],
+          "bcat_key 23.5.0 must write the same OpenPak modulus at 0x226254")
+
 # 2. News memory-download patch still there and well-formed (gating unchanged).
 dauth_ips = os.path.join(
     ROOT, "romfs/patches/exefs_patches/openpak_news_no_dauth", BCAT_BUILD + ".ips")
@@ -137,8 +161,8 @@ if os.path.exists(among_ips):
         target = bl_off + imm * 4
         check(target == cave[0][0], "among_us_dtls BL must target the code-cave routine")
 
-# 3. The store-trust FS change is compiled into OpenPak's fusee (romfs/system/fusee-1.12.1.bin,
-#    docs/install-trust.md). Atmosphere's fusee (1.11.2, 1.12.0) reads no /atmosphere/kip_patches, so no
+# 3. The store-trust FS change is compiled into OpenPak's fusee (romfs/system/fusee-1.12.2.bin,
+#    docs/install-trust.md). Atmosphere's fusee (1.11.2 through 1.12.2) reads no /atmosphere/kip_patches, so no
 #    kip_patches payload may ship: it would look installed and do nothing.
 check(not os.path.exists(os.path.join(ROOT, "romfs/patches/kip_patches")),
       "romfs/patches/kip_patches must not ship (fusee never reads it)")

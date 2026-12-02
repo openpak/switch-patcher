@@ -1,7 +1,7 @@
 # Save Data Cloud — the console's FS trusts OpenPak's key-seed packages
 
-*Firmware 23.0.0 / 23.0.1, hekate (checked against v6.5.4). v0.3.23 corrects
-retail key selection; v0.3.22 installed the patch but targeted the development key.
+*Firmware 23.0.0 / 23.0.1 / 23.5.0, hekate (checked against v6.5.4; 23.5.0 needs v6.5.5).
+v0.3.23 corrects retail key selection; v0.3.22 installed the patch but targeted the development key.
 Host installation tests pass. Full save restore and upload still need hardware validation.*
 
 ## Why a console patch
@@ -14,13 +14,15 @@ swaps the modulus for its own, the way the News patch swaps the BCAT key. The ve
 it now trusts what OpenPak's saves server signs. Nintendo's own save cloud stops verifying on a
 patched console, the same trade as BCAT under the News key.
 
-| FS KIP (23.0.x) | hekate / fusée id (KIP SHA-256, first 8 bytes) | modulus vaddr | `.rodata` offset |
+| FS KIP | hekate / fusée id (KIP SHA-256, first 8 bytes) | modulus vaddr | `.rodata` offset |
 |---|---|---|---|
-| FAT `0100000000000819` | `34383ee799926340` | `0x1e4550` | `0x5550` |
-| exFAT `010000000000081b` | `fdaf163288e10805` | `0x1ef550` | `0x5550` |
+| 23.0.x FAT `0100000000000819` | `34383ee799926340` | `0x1e4550` | `0x5550` |
+| 23.0.x exFAT `010000000000081b` | `fdaf163288e10805` | `0x1ef550` | `0x5550` |
+| 23.5.0 FAT `0100000000000819` | `01ed6b874c1fef41` | `0x1e4550` | `0x5550` |
+| 23.5.0 exFAT `010000000000081b` | `7b902837f2002749` | `0x1ef550` | `0x5550` |
 
-23.0.0 and 23.0.1 ship the same two FS KIPs. Both builds carry byte-identical moduli at that
-offset.
+23.0.0 and 23.0.1 ship the same two FS KIPs. All four builds carry byte-identical moduli at that
+offset (each verified unique in its image).
 
 ### Hardware verification and the v0.3.23 correction
 
@@ -46,12 +48,12 @@ compiled-in fusée `AddPatch` does nothing there. patches.ini is therefore the r
 this console, and it keeps working if the console goes back to stock Atmosphère. The fusée route in
 fs-transfer.md §6.3-interim only covers a standalone fusée boot and is not built.
 
-**Selecting OpenPak** (on 23.0.0/23.0.1) does two things, in this order:
+**Selecting OpenPak** (on 23.0.0/23.0.1/23.5.0) does two things, in this order:
 
 1. Appends OpenPak's block to `bootloader/patches.ini` (creating the file if there is none):
 
    ```
-   # OpenPak Save Data Cloud (openpak.nro): firmware 23.0.x FS trusts OpenPak's save transfer key.
+   # OpenPak Save Data Cloud (openpak.nro): firmware 23.0.x/23.5.0 FS trusts OpenPak's save transfer key.
    # OpenPak Save Data Cloud: undo by selecting Nintendo in OpenPak, or delete these lines and every kip1patch=openpak_ksp in bootloader/hekate_ipl.ini.
    [FS:34383ee799926340]
    .openpak_ksp=1:0x5550:0x40:<retail 0x00-0x3F>,<OpenPak 0x00-0x3F>
@@ -59,6 +61,10 @@ fs-transfer.md §6.3-interim only covers a standalone fusée boot and is not bui
    .openpak_ksp=1:0x55D0:0x40:<retail 0x80-0xBF>,<OpenPak 0x80-0xBF>
    .openpak_ksp=1:0x5610:0x40:<retail 0xC0-0xFF>,<OpenPak 0xC0-0xFF>
    [FS:fdaf163288e10805]
+   (the same four lines)
+   [FS:01ed6b874c1fef41]
+   (the same four lines)
+   [FS:7b902837f2002749]
    (the same four lines)
    # OpenPak Save Data Cloud ends here.
    ```
@@ -89,8 +95,8 @@ end writes nothing.
 
 ## Safety
 
-- **Firmware gate.** Save Data Cloud is set up only when `setsys` reports 23.0.0 or 23.0.1. The
-  `[FS:…]` sections only match those two KIP hashes, so on any other FS hekate skips them.
+- **Firmware gate.** Save Data Cloud is set up only when `setsys` reports 23.0.0, 23.0.1 or 23.5.0. The
+  `[FS:…]` sections only match those four KIP hashes, so on any other FS hekate skips them.
 - **hekate checks the bytes it replaces.** Each line carries the retail bytes (`src`). hekate writes
   `dst` only if the KIP holds `src` (or already `dst`). Otherwise it prints "Patch mismatch" and
   stops. A wrong `src` cannot corrupt FS; a wrong `dst` would only break save-cloud verification.
@@ -124,9 +130,9 @@ end writes nothing.
   moduli the same way. hekate compares `src` with the real KIP at every boot before writing, so a
   wrong constant can only stop the boot at hekate's prompt; it cannot patch the wrong bytes. The
   constant is pinned by SHA-256 in `source/ksp.c` and `source/ksp_test.c`. When the owner-local
-  decrypted 23.0.x FS dumps are in the workspace, `make test` also checks it against both real KIPs
-  and applies the block to them the way hekate does: 256 bytes change, all inside `.rodata`
-  0x5550–0x564F.
+  decrypted 23.0.x and 23.5.0 FS dumps are in the workspace, `make test` also checks it against all
+  four real KIPs and applies the block to them the way hekate does: 256 bytes change, all inside
+  `.rodata` 0x5550–0x564F.
 
 OpenPak's modulus (`dst`) is its public key; the saves server holds the private half.
 
@@ -139,8 +145,8 @@ OpenPak's modulus (`dst`) is its public key; the saves server holds the private 
 - **Replacing `patches.ini` wholesale while OpenPak is on** (some sigpatch packs do) removes the
   sections while the entry still asks for them, which leads to the same prompt. Select OpenPak
   again afterwards: the block is appended to the new file.
-- **hekate must know FS 23.0.0** (it is in hekate 6.5.4's built-in table). The emuMMC patch keys off
-  the built-in entry, and OpenPak's section merges into it.
+- **hekate must know the FS** (23.0.0 is in hekate 6.5.4's built-in table, 23.5.0 needs 6.5.5).
+  The emuMMC patch keys off the built-in entry, and OpenPak's section merges into it.
 
 ## Recovery without the console (PC card reader)
 

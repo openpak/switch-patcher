@@ -1,6 +1,7 @@
 // Host-side checks for Save Data Cloud's hekate files (ksp.c). Build and run on a PC, no console:
 //   cc -o ksp_test source/ksp.c source/ksp_test.c -lcrypto && ./ksp_test
-// When the owner-local 23.0.x FS dumps are in the workspace (scratch/home/openpak-firmware-audit-23.0.x)
+// When the owner-local 23.0.x and 23.5.0 FS dumps are in the workspace
+// (scratch/home/openpak-firmware-audit-23.0.x, scratch/home/openpak-firmware-audit-23.5.0)
 // and OpenPak's public modulus at ~/REPOS/Openpak/.secrets/saves/ksp-modulus.bin, the patch is also applied,
 // the way hekate applies it, to the real decompressed FS .rodata; otherwise those checks say SKIP.
 #include "ksp.h"
@@ -108,17 +109,18 @@ int main(void) {
     assert(openpak_ksp_retail[0] & 0x80 && openpak_ksp_retail[255] & 1);
     assert(openpak_ksp_openpak[0] & 0x80 && openpak_ksp_openpak[255] & 1);
 
-    // Firmware gate: exactly the two versions whose FS the sections are cut for (23.5.0 stays off
-    // until its .rodata offset is verified from a dump).
-    assert(openpak_ksp_firmware("23.0.0") && openpak_ksp_firmware("23.0.1"));
+    // Firmware gate: exactly the three versions whose FS the sections are cut for.
+    assert(openpak_ksp_firmware("23.0.0") && openpak_ksp_firmware("23.0.1") && openpak_ksp_firmware("23.5.0"));
     assert(!openpak_ksp_firmware("22.5.0") && !openpak_ksp_firmware("23.0.2") && !openpak_ksp_firmware("23.1.0") &&
-           !openpak_ksp_firmware("23.5.0"));
+           !openpak_ksp_firmware("23.5.1"));
     assert(!openpak_ksp_firmware("") && !openpak_ksp_firmware(NULL) && !openpak_ksp_firmware("23.0"));
 
     // --- patches.ini: add to nothing.
     assert(patches(NULL, true, &o) == 1);
     assert(strstr(o, "[FS:34383ee799926340]\n.openpak_ksp=1:0x5550:0x40:A79287C2"));
     assert(strstr(o, "[FS:fdaf163288e10805]\n.openpak_ksp=1:0x5550:0x40:A79287C2"));
+    assert(strstr(o, "[FS:01ed6b874c1fef41]\n.openpak_ksp=1:0x5550:0x40:A79287C2"));
+    assert(strstr(o, "[FS:7b902837f2002749]\n.openpak_ksp=1:0x5550:0x40:A79287C2"));
     int lines = 0;
     for (char *p = o, *e; *p; p = e + 1) {
         e = strchr(p, '\n'); assert(e);
@@ -126,15 +128,16 @@ int main(void) {
         assert(p[0] == '#' || p[0] == '[' || !strncmp(p, ".openpak_ksp=1:0x", 17));
         ++lines;
     }
-    assert(lines == 3 + 2 * 5);
+    assert(lines == 3 + 4 * 5);
     char *block_copy = strdup(o);
-    // hekate applies it: both FS sections, four chunks each, retail → OpenPak, nothing else moves.
-    for (int h = 0; h < 2; ++h) {
+    // hekate applies it: all four FS sections, four chunks each, retail → OpenPak, nothing else moves.
+    static const char *const hashes[4] = {"34383ee799926340", "fdaf163288e10805", "01ed6b874c1fef41", "7b902837f2002749"};
+    for (int h = 0; h < 4; ++h) {
         uint8_t *sec[3];
         for (int i = 0; i < 3; ++i) { sec[i] = malloc(0x10000); memset(sec[i], 0x5a + i, 0x10000); }
         memcpy(sec[1] + 0x5550, openpak_ksp_retail, 256);
         uint8_t *before = malloc(0x10000); memcpy(before, sec[1], 0x10000);
-        const char *hash = h ? "fdaf163288e10805" : "34383ee799926340";
+        const char *hash = hashes[h];
         assert(hekate_apply(block_copy, hash, "openpak_ksp", sec) == 4);
         assert(!memcmp(sec[1] + 0x5550, openpak_ksp_openpak, 256));
         assert(!memcmp(sec[1], before, 0x5550) && !memcmp(sec[1] + 0x5650, before + 0x5650, 0x10000 - 0x5650));
@@ -195,7 +198,7 @@ int main(void) {
     char *appended = malloc(strlen(o) + 64);
     sprintf(appended, "%s.nogc=0:0x10:0x1:00,01\r\n", o);
     assert(patches(appended, false, &o2) == 1);
-    assert(!strncmp(o2, user, strlen(user)) && !strcmp(o2 + strlen(user), "[FS:fdaf163288e10805]\r\n.nogc=0:0x10:0x1:00,01\r\n"));
+    assert(!strncmp(o2, user, strlen(user)) && !strcmp(o2 + strlen(user), "[FS:7b902837f2002749]\r\n.nogc=0:0x10:0x1:00,01\r\n"));
     free(o2); free(appended);
     // Our block moved into the middle of a file and the rest edited: still found, the rest kept.
     char *middle = malloc(strlen(o) + 64);
@@ -400,24 +403,27 @@ int main(void) {
         printf("ksp: OpenPak modulus matches %s\n", path);
         free(mod);
     } else printf("SKIP: OpenPak modulus file (none at %s)\n", path);
-    const char *fw[2][2] = {{"0100000000000819", "34383ee799926340"}, {"010000000000081b", "fdaf163288e10805"}};
-    for (int h = 0; h < 2; ++h) {
+    const char *fw[4][3] = {{"openpak-firmware-audit-23.0.x", "0100000000000819", "34383ee799926340"},
+                            {"openpak-firmware-audit-23.0.x", "010000000000081b", "fdaf163288e10805"},
+                            {"openpak-firmware-audit-23.5.0", "0100000000000819", "01ed6b874c1fef41"},
+                            {"openpak-firmware-audit-23.5.0", "010000000000081b", "7b902837f2002749"}};
+    for (int h = 0; h < 4; ++h) {
         size_t kn = 0, bn = 0;
-        snprintf(path, sizeof(path), "../../../../scratch/home/openpak-firmware-audit-23.0.x/fs/%s/kips/FS.kip1", fw[h][0]);
+        snprintf(path, sizeof(path), "../../../../scratch/home/%s/fs/%s/kips/FS.kip1", fw[h][0], fw[h][1]);
         uint8_t *kip = slurp(path, &kn);
         if (!kip) {
-            snprintf(path, sizeof(path), "../../scratch/home/openpak-firmware-audit-23.0.x/fs/%s/kips/FS.kip1", fw[h][0]);
+            snprintf(path, sizeof(path), "../../scratch/home/%s/fs/%s/kips/FS.kip1", fw[h][0], fw[h][1]);
             kip = slurp(path, &kn);
         }
-        snprintf(path, sizeof(path), "../../../../scratch/home/openpak-firmware-audit-23.0.x/fs/%s/FS.bin", fw[h][0]);
+        snprintf(path, sizeof(path), "../../../../scratch/home/%s/fs/%s/FS.bin", fw[h][0], fw[h][1]);
         uint8_t *bin = slurp(path, &bn);
         if (!bin) {
-            snprintf(path, sizeof(path), "../../scratch/home/openpak-firmware-audit-23.0.x/fs/%s/FS.bin", fw[h][0]);
+            snprintf(path, sizeof(path), "../../scratch/home/%s/fs/%s/FS.bin", fw[h][0], fw[h][1]);
             bin = slurp(path, &bn);
         }
-        if (!kip || !bin) { printf("SKIP: FS %s dumps (not in the workspace)\n", fw[h][1]); free(kip); free(bin); continue; }
+        if (!kip || !bin) { printf("SKIP: FS %s dumps (not in the workspace)\n", fw[h][2]); free(kip); free(bin); continue; }
         sha_hex(kip, kn, hexd);
-        assert(!strncmp(hexd, fw[h][1], 16));                           // hekate's KIP id for this section
+        assert(!strncmp(hexd, fw[h][2], 16));                           // hekate's KIP id for this section
         // FS.bin: the KIP header, then each section decompressed, back to back.
         uint32_t size[3];
         for (int i = 0; i < 3; ++i) memcpy(&size[i], bin + 0x20 + i * 0x10 + 4, 4);
@@ -425,14 +431,14 @@ int main(void) {
         uint8_t *sec[3] = {bin + 0x100, bin + 0x100 + size[0], bin + 0x100 + size[0] + size[1]};
         assert(!memcmp(sec[1] + 0x5550, openpak_ksp_retail, 256));     // the src bytes are the KIP's
         uint8_t *copy = malloc(bn); memcpy(copy, bin, bn);
-        assert(hekate_apply(block_copy, fw[h][1], "openpak_ksp", sec) == 4);
+        assert(hekate_apply(block_copy, fw[h][2], "openpak_ksp", sec) == 4);
         size_t changed = 0;
         for (size_t i = 0; i < bn; ++i) changed += bin[i] != copy[i];
         assert(!memcmp(sec[1] + 0x5550, openpak_ksp_openpak, 256));
         assert(!memcmp(bin, copy, 0x100 + size[0] + 0x5550) &&
                !memcmp(bin + 0x100 + size[0] + 0x5650, copy + 0x100 + size[0] + 0x5650, bn - (0x100 + size[0] + 0x5650)));
         printf("ksp: FS %s: KIP id matches, src = the KIP's bytes, hekate-applied: %zu bytes changed, all inside ro 0x5550+0x100\n",
-               fw[h][1], changed);
+               fw[h][2], changed);
         free(copy); free(kip); free(bin);
     }
     free(block_copy);

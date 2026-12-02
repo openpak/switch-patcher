@@ -20,7 +20,7 @@ OpenPak's Switch Patcher.
 
 A first install needs the boot zip from the release. Updates then come from the OpenPak eShop.
 
-1. Extract `OpenPak-Switch-Patcher-Boot-<tag>.zip` onto the SD card root. It needs hekate, Atmosphère 1.12.1 in `/atmosphere/package3`, and firmware 22.5.0, 23.0.0 or 23.0.1.
+1. Extract `OpenPak-Switch-Patcher-Boot-<tag>.zip` onto the SD card root. It needs hekate, Atmosphère 1.12.2 in `/atmosphere/package3`, and firmware 22.5.0, 23.0.0, 23.0.1 or 23.5.0.
 2. Boot **OpenPak (emuMMC)** from hekate's *More configs*.
 3. Install `OpenPak-Switch-Patcher-<tag>.nsp` with an NSP installer (DBI, Goldleaf, Tinfoil and the like).
 4. Start **OpenPak Switch Patcher** from HOME and select **OpenPak**.

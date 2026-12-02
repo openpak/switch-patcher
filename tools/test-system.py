@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test system setup.
 
---package3 <official Atmosphere 1.12.1 package3> enables the real-package build, install, upgrade
+--package3 <official Atmosphere 1.12.2 package3> enables the real-package build, install, upgrade
 and rollback tests; --store-package3 <package3-openpak-store> also compares the build byte for
 byte with the package that booted on hardware. Neither ships in this repository: when they are not
 given, the copies in the OpenPak workspace's scratch folder are used if present, else those tests
@@ -21,21 +21,22 @@ def local(p):
     return p if p.is_file() else None
 parser=argparse.ArgumentParser()
 parser.add_argument('--package3',type=Path,
-                    default=local(scratch/'ams-1.12.1/sd/atmosphere/package3'))
+                    default=local(scratch/'ams-1.12.2/sd/atmosphere/package3'))
 # No default: the package that booted (package3-openpak-store-dnsfix) predates the bsd_mitm ip-redirect KIP; pass --store-package3 once a build with it has booted.
 parser.add_argument('--store-package3',type=Path,default=None)
 # Store packages earlier releases wrote: 0.3.15-0.3.17 (1.11.2, age 2), 0.3.18-0.3.19 (1.12.0,
-# age 1), 0.3.20-0.3.27 (1.12.0 dnsfix, age 1), and 0.3.28-0.3.29 (1.12.1 pre-bsd_mitm, age 1).
-# An upgrade replaces any of them.
+# age 1), 0.3.20-0.3.27 (1.12.0 dnsfix, age 1), 0.3.28-0.3.29 (1.12.1 pre-bsd_mitm, age 1),
+# and 0.3.30-0.3.34 (1.12.1 with bsd_mitm, age 1). An upgrade replaces any of them.
 OLD_STORE={'4e2ac49bb8547c8d17af1ebcc092d60a3c4932a7c31ee2e2bd06113e619530e2':(2,scratch/'hbstore/pkg3/package3-openpak-store'),
            'eff03265fe175feb424c0d7e42726b13f5ef8eb93824e91ce1556f69175815ca':(1,scratch/'hbstore/pkg3/package3-openpak-store-1.12.0'),
            '175f94de55aa4cf1f704cd110c4339617df0a339537033502b9bce9cde2e031f':(1,scratch/'hbstore/pkg3/package3-openpak-store-dnsfix'),
-           'c1fe81136e3def1f989a688296362260dd05f1408bc4a35b6cb4e75f17d46265':(1,scratch/'hbstore/pkg3/package3-openpak-1.12.1-earlier')}
+           'c1fe81136e3def1f989a688296362260dd05f1408bc4a35b6cb4e75f17d46265':(1,scratch/'hbstore/pkg3/package3-openpak-1.12.1-earlier'),
+           'e008784e6960390fdee3ad27e34cc1ce91305fa161c0bf3cce5250f3d9673ae8':(1,scratch/'hbstore/pkg3/package3-openpak-1.12.1')}
 a=parser.parse_args()
-# What the builder makes from the official 1.12.1 package (sha 94c2e6f7…): ams_mitm alone, and
-# ams_mitm (with bsd_mitm) + Loader + fusee (shipped in v0.3.30-v0.3.34).
-PREVIOUS_SHA='f958555e23551afdfec0412fa364d990282e6c0a9fe421ebfa2a4cebaccb4e8f'
-STORE_SHA='e008784e6960390fdee3ad27e34cc1ce91305fa161c0bf3cce5250f3d9673ae8'
+# What the builder makes from the official 1.12.2 package (sha 946bb5a8…): ams_mitm alone, and
+# ams_mitm (with bsd_mitm) + Loader + fusee.
+PREVIOUS_SHA='0bb6cd3c227d954943175fc3c00187a1adb3bdda284941d6ef395a3409b27050'
+STORE_SHA='206daf3ce38328c616163f9ffe7f3c351bcba65232432a1b84eb5265a1bcde9e'
 with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
     tmp=Path(directory)
     stub=tmp/'root.c';stub.write_text('const char *openpak_root = "";\n')
@@ -76,9 +77,9 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
         assert transform(invalid) is None
     dup=bytearray(source);struct.pack_into('<I',dup,24,1);assert transform(bytes(dup)) is None
     bad=c.create_string_buffer(b'x'*0x800000)
-    kip=(repo/'romfs/system/ams_mitm-1.12.1.kip').read_bytes()
-    loader=(repo/'romfs/system/loader-1.12.1.kip').read_bytes()
-    fusee=(repo/'romfs/system/fusee-1.12.1.bin').read_bytes()
+    kip=(repo/'romfs/system/ams_mitm-1.12.2.kip').read_bytes()
+    loader=(repo/'romfs/system/loader-1.12.2.kip').read_bytes()
+    fusee=(repo/'romfs/system/fusee-1.12.2.bin').read_bytes()
     assert not api.openpak_package_build(bad,0x800000,kip,len(kip),None,0,None,0)
     assert not api.openpak_package_build(bad,0x800000,kip,len(kip),loader,len(loader),fusee,len(fusee))
     api.openpak_store_is_ours.restype=c.c_bool;api.openpak_store_is_ours.argtypes=[c.c_void_p,c.c_size_t,c.c_void_p,c.c_size_t]
@@ -448,9 +449,9 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
             assert api.openpak_system_install(err,256),err.value
             assert alternate.read_bytes()==store
             assert api.openpak_package_outdated()==0
-        # Structural recognition (package_is_ours) for an unlisted 1.12.1 rebuild: flip a byte in
+        # Structural recognition (package_is_ours) for an unlisted 1.12.2 rebuild: flip a byte in
         # ams_mitm's segment body so its hash is unknown to openpak_package_outdated(), yet
-        # rebuilding it with the current 1.12.1 modules yields today's package byte for byte.
+        # rebuilding it with the current 1.12.2 modules yields today's package byte for byte.
         alt_kip=bytearray(kip);alt_kip[0x100]^=1
         alt_buf=c.create_string_buffer(original,len(original))
         assert api.openpak_package_build(alt_buf,len(original),bytes(alt_kip),len(alt_kip),loader,len(loader),fusee,len(fusee))
@@ -470,8 +471,8 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
         assert alternate.stat().st_ino==stat.st_ino and boot.read_bytes()==boot_expected
         assert api.openpak_system_remove(err,256),err.value
         print('PASS: upgrade from the ams_mitm-only package (enabled, disabled, interrupted), foreign package kept, reapply, disable')
-    # Save Data Cloud (docs/save-data-cloud.md): enable writes patches.ini's two [FS:…] sections and
-    # asks for them from the entries that boot this MMC; Nintendo takes both away; others' bytes stay.
+    # Save Data Cloud (docs/save-data-cloud.md): enable writes patches.ini's four [FS:…] sections and
+    # asks for them from the entries that boot this MMC; Nintendo takes them away; others' bytes stay.
     # Exercise the default build, without a compile-time override.
     if a.package3:
         fw=(c.c_char*16).in_dll(api,'openpak_test_firmware');emu=c.c_bool.in_dll(api,'openpak_test_emummc')
@@ -494,7 +495,7 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
         # Another firmware: OpenPak goes on, Save Data Cloud does not, and says why.
         fw.value=b'22.5.0'
         assert api.openpak_system_install(err,256),err.value
-        assert b'needs firmware 23.0.0 or 23.0.1' in api.openpak_ksp_note() and patches.read_bytes()==user
+        assert b'needs firmware 23.0.0, 23.0.1 or 23.5.0' in api.openpak_ksp_note() and patches.read_bytes()==user
         assert boot.read_bytes()==openpak and b'kip1patch=openpak_ksp' not in boot.read_bytes()
         assert api.openpak_system_remove(err,256) and boot.read_bytes()==ipl
         # 23.0.1 on emuMMC: their sigpatches kept, ours after them; only the emuMMC entry asks.
@@ -502,10 +503,12 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
         assert api.openpak_system_install(err,256),err.value
         assert api.openpak_ksp_note()==b'',api.openpak_ksp_note()
         p=patches.read_bytes()
-        assert p.startswith(user) and p.count(b'.openpak_ksp=1:0x')==8 and b'[FS:fdaf163288e10805]\n' in p
+        assert p.startswith(user) and p.count(b'.openpak_ksp=1:0x')==16 and b'[FS:fdaf163288e10805]\n' in p
+        assert b'[FS:01ed6b874c1fef41]\n' in p and b'[FS:7b902837f2002749]\n' in p
         assert asks(b'CFW (emuMMC)') and not asks(b'CFW (sysMMC)') and boot.read_bytes().count(b'openpak_ksp')==1
         assert (state/'boot.managed').read_bytes()==boot.read_bytes() and (state/'patches.ini.previous').read_bytes()==user
         assert b'+ kip1patch=openpak_ksp' in log.read_bytes() and b'+ [FS:34383ee799926340]' in log.read_bytes()
+        assert b'+ [FS:7b902837f2002749]' in log.read_bytes()
         st=patches.stat()
         assert api.openpak_system_install(err,256),err.value                   # re-apply: nothing rewritten
         assert patches.stat().st_mtime_ns==st.st_mtime_ns and asks(b'CFW (emuMMC)')
@@ -517,6 +520,16 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
         assert api.openpak_system_install(err,256),err.value
         assert asks(b'CFW (sysMMC)') and not asks(b'CFW (emuMMC)') and boot.read_bytes().count(b'openpak_ksp')==1
         assert api.openpak_system_remove(err,256) and boot.read_bytes()==ipl and patches.read_bytes()==user
+        # 23.5.0 on emuMMC: the same four sections (both firmwares' KIPs), one entry asking.
+        fw.value=b'23.5.0';emu.value=True
+        assert api.openpak_system_install(err,256),err.value
+        assert api.openpak_ksp_note()==b'',api.openpak_ksp_note()
+        p=patches.read_bytes()
+        assert p.startswith(user) and p.count(b'.openpak_ksp=1:0x')==16
+        assert b'[FS:34383ee799926340]\n' in p and b'[FS:01ed6b874c1fef41]\n' in p
+        assert asks(b'CFW (emuMMC)') and boot.read_bytes().count(b'openpak_ksp')==1
+        assert api.openpak_system_remove(err,256) and boot.read_bytes()==ipl and patches.read_bytes()==user
+        fw.value=b'23.0.1'
         # No patches.ini: created, and deleted again by Nintendo.
         emu.value=True;patches.unlink()
         assert api.openpak_system_install(err,256) and patches.read_bytes().startswith(b'# OpenPak Save Data Cloud')
@@ -550,11 +563,11 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
         assert api.openpak_system_install(err,256) and b'dry run' in api.openpak_ksp_note()
         assert patches.read_bytes()==user and b'openpak_ksp' not in boot.read_bytes()
         text=log.read_bytes()
-        assert b'(dry run, set by /switch/openpak/save-data-cloud.dry-run; nothing written)' in text and b'+ kip1patch=openpak_ksp' in text and text.count(b'+ .openpak_ksp=')==8
+        assert b'(dry run, set by /switch/openpak/save-data-cloud.dry-run; nothing written)' in text and b'+ kip1patch=openpak_ksp' in text and text.count(b'+ .openpak_ksp=')==16
         assert api.openpak_system_remove(err,256);dry.unlink()
         fw.value=b''
-        print('PASS: Save Data Cloud: 23.0.x only, entries of this MMC only (never stock), sigpatches kept, re-apply '
-              'idempotent, Nintendo removes both, absent file deleted again, foreign/unreadable files kept, dry run')
+        print('PASS: Save Data Cloud: 23.0.x/23.5.0 only, entries of this MMC only (never stock), sigpatches kept, re-apply '
+              'idempotent, Nintendo removes all four, absent file deleted again, foreign/unreadable files kept, dry run')
         # An explicit rehearsal build: every run is a dry run, with or without the file. The log names
         # both FS sections and the entry; the screen note says where the log is; nothing is written.
         api=rehearsal
@@ -564,7 +577,7 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
         rfw.value=b'22.5.0';remu.value=True
         assert api.openpak_system_install(err,256),err.value
         assert api.openpak_ksp_note()==b'Save Data Cloud dry run stopped early, nothing written: /switch/openpak/system/save-data-cloud.log'
-        assert b'result: Save Data Cloud needs firmware 23.0.0 or 23.0.1; this console runs 22.5.0.' in log.read_bytes()
+        assert b'result: Save Data Cloud needs firmware 23.0.0, 23.0.1 or 23.5.0; this console runs 22.5.0.' in log.read_bytes()
         assert patches.read_bytes()==user and boot.read_bytes()==openpak
         assert api.openpak_system_remove(err,256) and boot.read_bytes()==ipl
         rfw.value=b'23.0.1'
@@ -577,11 +590,12 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
             assert not (state/'patches.ini.previous').exists() and not (state/'patches.absent').exists()
             text=log.read_bytes()
             assert text.startswith(b'OpenPak Save Data Cloud: enable (dry run, set by this build; nothing written)\n'),text
-            assert b'firmware 23.0.1, running on emuMMC' in text and text.count(b'+ .openpak_ksp=')==8
+            assert b'firmware 23.0.1, running on emuMMC' in text and text.count(b'+ .openpak_ksp=')==16
             assert b'+ [FS:34383ee799926340]' in text and b'+ [FS:fdaf163288e10805]' in text
+            assert b'+ [FS:01ed6b874c1fef41]' in text and b'+ [FS:7b902837f2002749]' in text
             assert b'+ kip1patch=openpak_ksp' in text and b'boot entries asking for openpak_ksp: [CFW (emuMMC)]\n' in text
             assert api.openpak_system_remove(err,256),err.value
             assert boot.read_bytes()==ipl and patches.read_bytes()==user
         dry.unlink();rfw.value=b''
-        print('PASS: Save Data Cloud rehearsal build: explicit dry run (file or not), log names both FS sections and the entry, '
+        print('PASS: Save Data Cloud rehearsal build: explicit dry run (file or not), log names all four FS sections and the entry, '
               'nothing written, an early stop still says dry run')

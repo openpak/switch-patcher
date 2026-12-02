@@ -10,9 +10,14 @@ set -euo pipefail
 # not the shared /tmp, and run this under `flock /tmp/openpak-build.lock`.
 repo_dir=$(cd -- "$(dirname -- "$0")/.." && pwd)
 build_dir=$(mktemp -d -t openpak-atmosphere-XXXXXX)
-ams=1.12.1   # the Atmosphere release these are built from; system.c pins its package3
+ams=1.12.2   # the Atmosphere release these are built from; system.c pins its package3
 trap 'rm -rf -- "$build_dir"' EXIT
 git clone --depth 1 --branch "$ams" https://github.com/Atmosphere-NX/Atmosphere.git "$build_dir/source"
+# 1.12.2 needs post-tag fusee commit 3e8915011e (fixes the FAT32 FsVersion_23_5_0 nogc offset
+# typo). It is the direct child of the 1.12.2 tag and touches only fusee_stratosphere.cpp, so take
+# that file as-is (a shallow cherry-pick trips over the history boundary instead).
+git -C "$build_dir/source" fetch --depth 1 origin 3e8915011e1de89f595462d929c1cc3294470896
+git -C "$build_dir/source" checkout 3e8915011e1de89f595462d929c1cc3294470896 -- fusee/program/source/fusee_stratosphere.cpp
 # Firmware 23's dns.mitm (new c-ares resolver) is upstream since 1.12.1; 1.12.0 needed tools/atmosphere-dns-*.patch.
 git -C "$build_dir/source" apply "$repo_dir/tools/atmosphere-ssl.patch" "$repo_dir/tools/atmosphere-store-trust.patch" \
     "$repo_dir/tools/atmosphere-ip-redirect.patch"
@@ -22,7 +27,7 @@ git -C "$build_dir/source" apply "$repo_dir/tools/atmosphere-ssl.patch" "$repo_d
 # The git stamp is pinned to the release commit so two builds of these sources match: fusee byte
 # for byte; Loader only differs in its 20-byte GNU build ID, which hashes the absolute build path
 # held in the debug info.
-pin=(ATMOSPHERE_GIT_BRANCH= ATMOSPHERE_GIT_REVISION=-6b0c077-dirty ATMOSPHERE_GIT_HASH=6b0c077b4c608a3a)
+pin=(ATMOSPHERE_GIT_BRANCH= ATMOSPHERE_GIT_REVISION=-4e3f370-dirty ATMOSPHERE_GIT_HASH=4e3f37038d9e82dde)
 export DEVKITPRO=${DEVKITPRO:-/opt/devkitpro}
 export DEVKITARM=$DEVKITPRO/devkitARM PATH=$DEVKITPRO/tools/bin:$PATH
 for tool in devkitARM/bin/arm-none-eabi-gcc:16.1 devkitA64/bin/aarch64-none-elf-gcc:16.1; do

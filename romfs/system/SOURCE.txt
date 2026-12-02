@@ -1,7 +1,11 @@
-These files are built from Atmosphere 1.12.1:
-https://github.com/Atmosphere-NX/Atmosphere/tree/6b0c077b4c608a3a2ee712b8dc35fee87ceb62e8
+These files are built from Atmosphere 1.12.2:
+https://github.com/Atmosphere-NX/Atmosphere/tree/4e3f37038d9e82dde7054897213ab32b2ecf651f
+with fusee/program/source/fusee_stratosphere.cpp taken from post-tag commit 3e8915011e
+(fixes the FAT32 FsVersion_23_5_0 nogc offset typo; the direct child of the 1.12.2 tag,
+touching only that file):
+https://github.com/Atmosphere-NX/Atmosphere/commit/3e8915011e1de89f595462d929c1cc3294470896
 
-ams_mitm-1.12.1.kip
+ams_mitm-1.12.2.kip
   Local modification:
   - allow SystemProgramId::Ssl in FsMitmService::ShouldMitmProgramId (tools/atmosphere-ssl.patch).
   - add bsd_mitm (stratosphere/ams_mitm/source/bsd_mitm, tools/atmosphere-ip-redirect.patch): a
@@ -12,7 +16,7 @@ ams_mitm-1.12.1.kip
     program, is untouched.
   dns.mitm for firmware 23's new resolver is upstream since 1.12.1, so no dns patch is applied.
 
-loader-1.12.1.kip and fusee-1.12.1.bin (OpenPak store trust)
+loader-1.12.2.kip and fusee-1.12.2.bin (OpenPak store trust)
   Local modifications, both in tools/atmosphere-store-trust.patch:
   - Loader (stratosphere/loader/source/ldr_meta.cpp): accept an invalid NPDM ACID signature
     only when the ACID's program id range lies within 0x01FE000000000000-0x01FEFFFFFFFFFFFF,
@@ -20,17 +24,22 @@ loader-1.12.1.kip and fusee-1.12.1.bin (OpenPak store trust)
   - fusee (fusee/program/source/fusee_stratosphere.cpp): one compiled-in patch to the stock
     FS KIP, applied only to an FS fusee identifies by hash: a tbz w0,#0 after the NCA header-1
     RSA verify becomes 1F 20 03 D5 (nop) at offset 0x26938 (FS 22.5.0, FAT32 and exFAT),
-    0x279A8 (FS 23.0.0) or 0x279B8 (FS 23.0.0 exFAT).
-  Built with tools/build-system-module.sh: Atmosphere 1.12.1 with tools/atmosphere-ssl.patch,
-  tools/atmosphere-store-trust.patch and tools/atmosphere-ip-redirect.patch applied, git stamp pinned to -6b0c077-dirty, devkitARM r68
-  and devkitA64 r30 (GCC 16.1), and libnx master at 146c3d1 (Atmosphere 1.12.x needs pgl's
-  shell event API, which libnx 4.12.0 lacks). The stamp is pinned so a rebuild should give the
+    0x279A8 (FS 23.0.0) or 0x279B8 (FS 23.0.0 exFAT), 0x279A8 (FS 23.5.0) or
+    0x279B8 (FS 23.5.0 exFAT).
+  Built with tools/build-system-module.sh: Atmosphere 1.12.2 (+ the 3e8915011e fusee file) with
+  tools/atmosphere-ssl.patch, tools/atmosphere-store-trust.patch and
+  tools/atmosphere-ip-redirect.patch applied, git stamp pinned to -4e3f370-dirty, devkitARM r68
+  and devkitA64 r30 (GCC 16.1), and libnx master at 20cbcfd9 (Atmosphere 1.12.x needs pgl's
+  shell event API, which libnx 4.12.0 lacks). fusee was rebuilt alone afterwards for the 23.5.0
+  store-trust rows (same sources, stamp and toolchain; see the 1.12.2 build notes in the
+  workspace). The stamp is pinned so a rebuild should give the
   same fusee.bin and KIPs differing only in their 20-byte GNU build IDs (which hash the absolute
   build path in the debug information); a second build has not been compared yet.
-  sha256 ams_mitm-1.12.1.kip 2787e80ba91ccd3529533f906896c95c3963036b07e2ad9ea323a553dbb3b264
-  sha256 loader-1.12.1.kip   53c77a6b494379d889b0b604f69ab43437e169a013c4d84d8961ffbd014d24a3
-  sha256 fusee-1.12.1.bin    b2931945873aa663edaa60970592aeaa717eba863cce220f2d46bf33bfe36b76
-  fusee.bin is used with the MTC overlays already in the official package3 (the same as 1.11.2's);
+  sha256 ams_mitm-1.12.2.kip 2a7d5485ad8f0691e31a42d25c98746999982826630b1b272d131a6474745bcf
+  sha256 loader-1.12.2.kip   c1dfa5a195b116d9eb0134908045acc70c8e201f128a5102367addcdf3284594
+  sha256 fusee-1.12.2.bin    68ada890454afb4d611f694fd13680c01685d97dde932fba87ed6d4a5ae7c9b4
+  fusee.bin is used with the MTC overlays already in the official package3 (unchanged since
+  1.11.2: 2aa383a6…/e0b1784a… in 1.12.1 and 1.12.2 alike);
   a build from these sources produces the same overlays, and the build script checks that.
 
 The patches and the build script are supplied in the openpak-nro source tree:

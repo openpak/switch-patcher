@@ -45,6 +45,19 @@ See [deploy](docs/deploy.md).
 
 PRDs: openpak/prds (private)
 
+## Local testing and contributing
+
+Run the clean-checkout check without owner credentials or production access:
+
+```sh
+make test
+```
+
+Host unit tests run without a Switch console, devkitPro, or signing keys.
+
+- **Quickstart & starter tasks:** [Repository quickstarts](https://docs.openpak.org/contributors/quickstarts/) · [Contributor backlog](https://docs.openpak.org/contributors/backlog/) · [Ports](https://docs.openpak.org/contributors/ports/)
+- **Owner & triage:** `clients / switch` team · [Issues](https://github.com/openpak/switch-patcher/issues) · [CONTRIBUTING.md](https://github.com/openpak/.github/blob/main/CONTRIBUTING.md) · [SECURITY.md](https://github.com/openpak/.github/blob/main/SECURITY.md)
+
 ## Licence
 
 See [LICENSE](LICENSE).

@@ -35,6 +35,7 @@ static void hash(uint8_t out[32], const void *data, size_t n) { sha256CalculateH
 #define EMUMMC_INI "/emuMMC/emummc.ini"
 #define KSP_LOG STATE "/save-data-cloud.log"
 #define KSP_PREVIOUS STATE "/patches.ini.previous"
+#define KSP_RETAIL_MODULUS "/config/openpak/ksp-retail-modulus.bin"
 #define KSP_ABSENT STATE "/patches.absent"
 #define KSP_DRY_RUN "/switch/openpak/save-data-cloud.dry-run"
 
@@ -483,7 +484,9 @@ static bool ksp_install(uint8_t **boot,size_t *boot_size) {
     bool present=exists(PATCHES);
     patches=present?read_file(PATCHES,&pn,false):NULL;
     if(present && !patches) { snprintf(ksp_note,sizeof(ksp_note),"Save Data Cloud not set up: could not read bootloader/patches.ini.");goto done; }
-    int p=openpak_ksp_patches_build(patches,pn,true,&new_patches,&nn);
+    retail_mod=exists(KSP_RETAIL_MODULUS)?read_file(KSP_RETAIL_MODULUS,&rmod_n,false):NULL;
+    if(!retail_mod || rmod_n!=256) { snprintf(ksp_note,sizeof(ksp_note),"Save Data Cloud not set up: place your console's 256-byte FS KSP modulus at sdmc:/config/openpak/ksp-retail-modulus.bin.");goto done; }
+    int p=openpak_ksp_patches_build(patches,pn,true,retail_mod,&new_patches,&nn);
     if(p<0) {
         snprintf(ksp_note,sizeof(ksp_note),p==-2?"Save Data Cloud: out of memory.":
                  "Save Data Cloud not set up: bootloader/patches.ini is not one OpenPak can edit; left as it is.");
@@ -506,7 +509,7 @@ static bool ksp_install(uint8_t **boot,size_t *boot_size) {
     ok=true;
 done:
     ksp_finish(log,dry);
-    free(emu);free(patches);free(new_patches);free(new_boot);
+    free(emu);free(patches);free(new_patches);free(new_boot);free(retail_mod);
     return ok;
 }
 
@@ -515,7 +518,7 @@ static void ksp_remove(void) {
     if(!recover_file(PATCHES)) { snprintf(ksp_note,sizeof(ksp_note),"Save Data Cloud: could not recover patches.ini.");return; }
     size_t pn=0,nn=0,bn=0,xn=0;
     uint8_t *patches=read_file(PATCHES,&pn,false),*new_patches=NULL,*boot=NULL,*x=NULL;
-    int p=patches?openpak_ksp_patches_build(patches,pn,false,&new_patches,&nn):0;
+    int p=patches?openpak_ksp_patches_build(patches,pn,false,NULL,&new_patches,&nn):0;
     if(!p) { free(patches);if(!exists(PATCHES))erase(KSP_ABSENT);return; }   // nothing of ours there
     char *log=calloc(1,KSP_LOG_SIZE);
     if(!log) { free(patches);free(new_patches);return; }

@@ -14,9 +14,8 @@
 #define OPENPAK_KSP_PATCH "openpak_ksp"     // the hekate patch-set name (lowercase: hekate compares it so)
 #define OPENPAK_KSP_FIRMWARE "23.0.0, 23.0.1 or 23.5.0"
 
-// FS .rodata, the prod KeySeedPackage-signing modulus (RSA-2048, e = 65537, big endian): retail,
-// as all four FS builds carry it, and OpenPak's. Both are public keys.
-extern const uint8_t openpak_ksp_retail[256];
+// OpenPak's KeySeedPackage-signing public modulus (RSA-2048, e = 65537, big endian).
+// Retail FS modulus must be supplied at runtime (sdmc:/config/openpak/ksp-retail-modulus.bin).
 extern const uint8_t openpak_ksp_openpak[256];
 
 // The firmwares whose FS this patch is cut for: 23.0.0 and 23.0.1 ship the same two FS KIPs
@@ -37,11 +36,12 @@ struct ksp_target {
 // 1: *out is the new file (may be empty); 0: already so; -1: refused, the file is not one hekate
 // reads as written (a NUL, a line over 511 bytes, over 64 KiB) or our set would overflow hekate's
 // 16 patch sets per KIP; -2: out of memory.
-int openpak_ksp_patches_build(const uint8_t *source, size_t size, bool enable, uint8_t **out, size_t *out_size);
+int openpak_ksp_patches_build(const uint8_t *source, size_t size, bool enable, const uint8_t *retail_modulus, uint8_t **out, size_t *out_size);
 
 // Same transformation against an explicit target table (used by openpak_ksp_patches_build and host
 // tests verifying multi-firmware tables with distinct per-target .rodata offsets).
 int openpak_ksp_patches_build_for(const uint8_t *source, size_t size, bool enable,
+                                  const uint8_t *retail_modulus,
                                   const struct ksp_target *targets, int target_count,
                                   uint8_t **out, size_t *out_size);
 

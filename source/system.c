@@ -462,8 +462,8 @@ static bool ksp_install(uint8_t **boot,size_t *boot_size) {
     const char *dry=ksp_dry();
     bool ok=false;
     int emummc=on_emummc();
-    size_t en=0,pn=0,nn=0,bn=0;
-    uint8_t *emu=read_file(EMUMMC_INI,&en,false),*patches=NULL,*new_patches=NULL,*new_boot=NULL;
+    size_t en=0,pn=0,nn=0,bn=0,rmod_n=0;
+    uint8_t *emu=read_file(EMUMMC_INI,&en,false),*patches=NULL,*new_patches=NULL,*new_boot=NULL,*retail_mod=NULL;
     bool emu_enabled=openpak_ksp_emummc_enabled(emu,en);
     ksp_dry_header(log,KSP_LOG_SIZE,"enable",dry);
     size_t at=strlen(log);

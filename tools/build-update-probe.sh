@@ -6,7 +6,7 @@ set -euo pipefail
 #   TMPDIR=<workspace>/local-notes flock /tmp/openpak-build.lock bash tools/build-update-probe.sh
 # Toolchain checks are the same as build-system-module.sh (devkitA64 GCC 16.1, libnx with pgl shell events).
 repo_dir=$(cd -- "$(dirname -- "$0")/.." && pwd)
-out_dir=${PROBE_OUT:-$repo_dir/../../local-notes
+out_dir=${PROBE_OUT:-$repo_dir/../../local-notes}
 ams=1.12.1   # 1.12.1 carries the firmware-23 dns.mitm fix upstream; no dns patches needed
 # PROBE_BUILD_DIR=<dir> keeps the tree (libstratosphere takes ~35 min) and only re-applies the probe patch.
 if [ -n "${PROBE_BUILD_DIR:-}" ]; then

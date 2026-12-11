@@ -9,9 +9,6 @@
 #include <string.h>
 #include <sys/stat.h>
 
-#define SAMPLE_ORIG "local-notes"
-#define SAMPLE_NEW  "local-notes"
-
 static char *xform(const char *in, size_t *outlen) {
     size_t n = in ? strlen(in) : 0, cap = n + NSSETTINGS_GROWTH;
     char *out = malloc(cap + 1);
@@ -107,12 +104,11 @@ int main(void) {
 
     // the real file from the console
     {
-        const char *home = getenv("HOME");
-        char op[512], np[512];
-        snprintf(op, sizeof(op), "%s/REPOS/Openpak/" SAMPLE_ORIG, home);
-        snprintf(np, sizeof(np), "%s/REPOS/Openpak/" SAMPLE_NEW, home);
-        size_t ol, nl;
-        char *orig = slurp(op, &ol), *want = slurp(np, &nl);
+        const char *op = getenv("OPENPAK_NSSETTINGS_SAMPLE_ORIG");
+        const char *np = getenv("OPENPAK_NSSETTINGS_SAMPLE_NEW");
+        size_t ol = 0, nl = 0;
+        char *orig = (op && *op) ? slurp(op, &ol) : NULL;
+        char *want = (np && *np) ? slurp(np, &nl) : NULL;
         if (orig && want) {
             char *out = malloc(ol + NSSETTINGS_GROWTH);
             size_t n = openpak_nssettings_transform(orig, ol, out, ol + NSSETTINGS_GROWTH);

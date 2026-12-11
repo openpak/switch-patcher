@@ -484,6 +484,8 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
              b'[CFW (sysMMC)]\npkg3=atmosphere/package3\nemummc_force_disable=1\n\n[Stock]\nfss0=atmosphere/package3\nstock=1\nemummc_force_disable=1\n')
         boot.write_bytes(ipl)
         (root/'emuMMC').mkdir();(root/'emuMMC/emummc.ini').write_bytes(b'[emummc]\nenabled=1\nsector=0x70db8000\n')
+        (root/'config/openpak').mkdir(parents=True)
+        (root/'config/openpak/ksp-retail-modulus.bin').write_bytes(bytes([0x80 ^ ((i * 17) & 0xff) for i in range(256)]))
         patches=root/'bootloader/patches.ini';user=b'# sigpatches\n[FS:34383ee799926340]\n.nosigchk=0:0x194A0:0x4:BA090094,E0031F2A\n'
         patches.write_bytes(user)
         log=state/'save-data-cloud.log';dry=root/'switch/openpak/save-data-cloud.dry-run'

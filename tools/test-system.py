@@ -601,3 +601,73 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
         dry.unlink();rfw.value=b''
         print('PASS: Save Data Cloud rehearsal build: explicit dry run (file or not), log names all four FS sections and the entry, '
               'nothing written, an early stop still says dry run')
+
+        # Runtime FS modulus extraction from BuiltInSystem package2 + sdmc:/switch/prod.keys.
+        def build_synthetic_pkg2(key_hex:str,ro_mod:bytes):
+            import subprocess as sp
+            def ctr(khex,iv,data):
+                return sp.check_output(['openssl','enc','-aes-128-ctr','-K',khex,'-iv',iv.hex()],input=data)
+            ro=bytearray(b'\x3c'*0x6000)
+            ro[0x5550:0x5550+256]=ro_mod
+            fs_kip=bytearray(0x100+16+len(ro)+16)
+            fs_kip[0:4]=b'KIP1';fs_kip[4:6]=b'FS'
+            struct.pack_into('<I',fs_kip,0x28,16)
+            struct.pack_into('<III',fs_kip,0x30,0x10000,len(ro),len(ro))
+            struct.pack_into('<I',fs_kip,0x48,16)
+            fs_kip[0x100+16:0x100+16+len(ro)]=ro
+            fs_hash=hashlib.sha256(fs_kip).hexdigest()[:16].encode()
+            ini1=b'INI1'+struct.pack('<III',16+len(fs_kip),1,0)+bytes(fs_kip)
+            sec0=b'\x00'*32+ini1
+            hdr=bytearray(0x100)
+            hdr[0:16]=bytes(range(0x10,0x20));hdr[0x10:0x20]=bytes(range(0x30,0x40))
+            hdr[0x50:0x54]=b'PK21';struct.pack_into('<I',hdr,0x60,len(sec0))
+            enc0=ctr(key_hex,bytes(hdr[0x10:0x20]),sec0)
+            hdr[0x80:0xA0]=hashlib.sha256(enc0).digest()
+            enc_hdr=bytearray(ctr(key_hex,bytes(hdr[0:16]),bytes(hdr)))
+            enc_hdr[0:16]=hdr[0:16]
+            return bytes(256)+bytes(enc_hdr)+enc0,fs_hash
+
+        api=load('system-ext.so');rehearsal_ext=load('system-ext-dry.so','-DOPENPAK_KSP_DRY_RUN=1')
+        fw=(c.c_char*16).in_dll(api,'openpak_test_firmware');emu=c.c_bool.in_dll(api,'openpak_test_emummc')
+        thash=(c.c_char*17).in_dll(api,'openpak_test_ksp_hash')
+        c.c_char_p.in_dll(api,'openpak_root').value=root_bytes
+        (root/'config/openpak/ksp-retail-modulus.bin').unlink()
+        (root/'switch/prod.keys').unlink(missing_ok=True);(state/'package2').unlink(missing_ok=True)
+        fw.value=b'23.0.1';emu.value=True;patches.write_bytes(user)
+        # 1. No modulus cache and no prod.keys -> instructs user to run Lockpick_RCM; OpenPak still installs.
+        assert api.openpak_system_install(err,256),err.value
+        note=api.openpak_ksp_note()
+        assert b'Lockpick_RCM' in note and b'sdmc:/switch/prod.keys' in note
+        assert patches.read_bytes()==user and b'openpak_ksp' not in boot.read_bytes()
+        assert api.openpak_system_remove(err,256) and boot.read_bytes()==ipl
+        # 2. Wrong key in prod.keys -> tells user to update sdmc:/switch/prod.keys.
+        expected_mod=bytes([0x80 ^ ((i*29)&0xff) for i in range(255)] + [0x95])
+        key_hex='a1b2c3d4e5f60718293a4b5c6d7e8f90'
+        pkg2_bytes,fs_hash=build_synthetic_pkg2(key_hex,expected_mod)
+        (state/'package2').write_bytes(pkg2_bytes)
+        (root/'switch/prod.keys').write_bytes(b'package2_key_1f = 00000000000000000000000000000000\n')
+        thash.value=fs_hash
+        assert api.openpak_system_install(err,256),err.value
+        assert b'update sdmc:/switch/prod.keys' in api.openpak_ksp_note()
+        assert patches.read_bytes()==user and api.openpak_system_remove(err,256)
+        # 3. Valid prod.keys in dry run: extracts modulus in memory but never writes cache or patches.ini.
+        (root/'switch/prod.keys').write_bytes(
+            b'package2_key_source = ffffffffffffffffffffffffffffffff\r\n'
+            +b'package2_key_1f = '+key_hex.encode()+b'\n')
+        rfw=(c.c_char*16).in_dll(rehearsal_ext,'openpak_test_firmware')
+        remu=c.c_bool.in_dll(rehearsal_ext,'openpak_test_emummc')
+        rthash=(c.c_char*17).in_dll(rehearsal_ext,'openpak_test_ksp_hash')
+        c.c_char_p.in_dll(rehearsal_ext,'openpak_root').value=root_bytes
+        rfw.value=b'23.0.1';remu.value=True;rthash.value=fs_hash
+        assert rehearsal_ext.openpak_system_install(err,256),err.value
+        assert not (root/'config/openpak/ksp-retail-modulus.bin').exists() and patches.read_bytes()==user
+        assert b'extracted FS KSP modulus from firmware package2' in log.read_bytes()
+        assert rehearsal_ext.openpak_system_remove(err,256)
+        # 4. Valid prod.keys in normal install: extracts, caches 256-byte file, and writes patches.ini + hekate_ipl.ini.
+        assert api.openpak_system_install(err,256),err.value
+        assert api.openpak_ksp_note()==b'',api.openpak_ksp_note()
+        assert (root/'config/openpak/ksp-retail-modulus.bin').read_bytes()==expected_mod
+        assert patches.read_bytes().count(b'.openpak_ksp=1:0x')==16
+        assert b'kip1patch=openpak_ksp' in boot.read_bytes()
+        assert api.openpak_system_remove(err,256) and patches.read_bytes()==user and boot.read_bytes()==ipl
+        print('PASS: Save Data Cloud runtime extraction: missing/wrong prod.keys, dry run does not cache, valid prod.keys extracts and caches modulus')

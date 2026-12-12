@@ -36,6 +36,8 @@ static void hash(uint8_t out[32], const void *data, size_t n) { sha256CalculateH
 #define KSP_LOG STATE "/save-data-cloud.log"
 #define KSP_PREVIOUS STATE "/patches.ini.previous"
 #define KSP_RETAIL_MODULUS "/config/openpak/ksp-retail-modulus.bin"
+#define PROD_KEYS "/switch/prod.keys"
+#define PROD_KEYS_ALT "/prod.keys"
 #define KSP_ABSENT STATE "/patches.absent"
 #define KSP_DRY_RUN "/switch/openpak/save-data-cloud.dry-run"
 
@@ -316,6 +318,23 @@ static uint8_t *system_store(size_t *size) {
 #endif
 }
 
+static uint8_t *system_package2(size_t *size) {
+#ifdef OPENPAK_HOST_TEST
+    return read_file(STATE "/package2",size,false);
+#else
+    static const u64 ids[]={0x0100000000000819ULL,0x010000000000081bULL};
+    for(size_t i=0;i<sizeof(ids)/sizeof(ids[0]);++i) {
+        if(R_SUCCEEDED(romfsMountFromDataArchive(ids[i],NcmStorageId_BuiltInSystem,"pkg2"))) {
+            uint8_t *file=read_file("pkg2:/nx/package2",size,true);
+            romfsUnmount("pkg2");
+            if(file && *size>=0x200)return file;
+            free(file);
+        }
+    }
+    return NULL;
+#endif
+}
+
 static bool managed_or_original(const char *p,const char *managed,const char *original,const char *absent);
 
 // An overlay carrying our CA in slot 1033 is ours whatever its layout: one an older build wrote
@@ -485,7 +504,39 @@ static bool ksp_install(uint8_t **boot,size_t *boot_size) {
     patches=present?read_file(PATCHES,&pn,false):NULL;
     if(present && !patches) { snprintf(ksp_note,sizeof(ksp_note),"Save Data Cloud not set up: could not read bootloader/patches.ini.");goto done; }
     retail_mod=exists(KSP_RETAIL_MODULUS)?read_file(KSP_RETAIL_MODULUS,&rmod_n,false):NULL;
-    if(!retail_mod || rmod_n!=256) { snprintf(ksp_note,sizeof(ksp_note),"Save Data Cloud not set up: place your console's 256-byte FS KSP modulus at sdmc:/config/openpak/ksp-retail-modulus.bin.");goto done; }
+    if(!retail_mod || rmod_n!=256) {
+        free(retail_mod);retail_mod=NULL;rmod_n=0;
+        size_t pkeys_n=0,pkg2_n=0;
+        uint8_t *pkeys=exists(PROD_KEYS)?read_file(PROD_KEYS,&pkeys_n,false):NULL;
+        if(!pkeys && exists(PROD_KEYS_ALT)) pkeys=read_file(PROD_KEYS_ALT,&pkeys_n,false);
+        if(!pkeys) {
+            snprintf(ksp_note,sizeof(ksp_note),"Save Data Cloud not set up: dump prod.keys with Lockpick_RCM to sdmc:/switch/prod.keys and re-apply.");
+            goto done;
+        }
+        uint8_t *pkg2=system_package2(&pkg2_n);
+        if(!pkg2) {
+            free(pkeys);
+            snprintf(ksp_note,sizeof(ksp_note),"Save Data Cloud not set up: could not read firmware package2 from NAND.");
+            goto done;
+        }
+        uint8_t extracted[256];
+        int ex=openpak_ksp_extract_modulus(pkg2,pkg2_n,pkeys,pkeys_n,extracted);
+        free(pkg2);free(pkeys);
+        if(ex==0) {
+            retail_mod=malloc(256);
+            if(!retail_mod) { snprintf(ksp_note,sizeof(ksp_note),"Save Data Cloud: out of memory.");goto done; }
+            memcpy(retail_mod,extracted,256);rmod_n=256;
+            size_t cur=strlen(log);
+            snprintf(log+cur,KSP_LOG_SIZE-cur,"extracted FS KSP modulus from firmware package2\n");
+            if(!dry) write_file(KSP_RETAIL_MODULUS,retail_mod,256);
+        } else {
+            snprintf(ksp_note,sizeof(ksp_note),
+                     ex==-1?"Save Data Cloud not set up: update sdmc:/switch/prod.keys with current Lockpick_RCM and re-apply.":
+                     ex==-2?"Save Data Cloud: out of memory.":
+                     "Save Data Cloud not set up: could not extract FS modulus from firmware package2.");
+            goto done;
+        }
+    }
     int p=openpak_ksp_patches_build(patches,pn,true,retail_mod,&new_patches,&nn);
     if(p<0) {
         snprintf(ksp_note,sizeof(ksp_note),p==-2?"Save Data Cloud: out of memory.":

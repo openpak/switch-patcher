@@ -5,10 +5,46 @@
 #include "ksp.h"
 
 #include <ctype.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#ifdef __SWITCH__
+#include <switch.h>
+static void ksp_sha256(uint8_t out[32], const void *data, size_t n) {
+    sha256CalculateHash(out, data, n);
+}
+static bool ksp_aes128_ctr(const uint8_t key[16], const uint8_t iv[16],
+                           uint8_t *dst, const uint8_t *src, size_t n) {
+    Aes128CtrContext ctx;
+    aes128CtrContextCreate(&ctx, key, iv);
+    aes128CtrCrypt(&ctx, dst, src, n);
+    return true;
+}
+#else
+#include <openssl/evp.h>
+#include <openssl/sha.h>
+static void ksp_sha256(uint8_t out[32], const void *data, size_t n) {
+    SHA256((const unsigned char *)data, n, out);
+}
+static bool ksp_aes128_ctr(const uint8_t key[16], const uint8_t iv[16],
+                           uint8_t *dst, const uint8_t *src, size_t n) {
+    if (n > (size_t)INT_MAX) return false;
+    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    if (!ctx) return false;
+    int outl = 0;
+    bool ok = EVP_DecryptInit_ex(ctx, EVP_aes_128_ctr(), NULL, key, iv) == 1 &&
+              EVP_DecryptUpdate(ctx, dst, &outl, src, (int)n) == 1 &&
+              (size_t)outl == n;
+    EVP_CIPHER_CTX_free(ctx);
+    return ok;
+}
+#endif
+
+#ifdef OPENPAK_HOST_TEST
+char openpak_test_ksp_hash[17];
+#endif
 
 // OpenPak's KeySeedPackage-signing public modulus (e = 65537); the saves server holds the private
 // half. SHA-256 fc53edd13cffb435f3b5e66c915b04260637b411f103429c1a0cd4d4eaf601be.
@@ -362,4 +398,258 @@ size_t openpak_ksp_describe(const uint8_t *a, size_t an, const uint8_t *b, size_
 done:
     free(la); free(lb); free(used);
     return w;
+}
+
+static uint32_t u32le(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static int ksp_hex_nibble(uint8_t c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static int parse_package2_keys(const uint8_t *buf, size_t len, uint8_t keys[][16], int max_keys) {
+    if (!buf || !len || max_keys <= 0) return 0;
+    int n = 0;
+    for (size_t i = 0; i < len && n < max_keys;) {
+        size_t e = i;
+        while (e < len && buf[e] != '\n') ++e;
+        size_t end = (e > i && buf[e - 1] == '\r') ? e - 1 : e;
+        size_t a = i;
+        while (a < end && (buf[a] == ' ' || buf[a] == '\t')) ++a;
+        while (end > a && (buf[end - 1] == ' ' || buf[end - 1] == '\t')) --end;
+        i = (e < len) ? e + 1 : len;
+        if (a == end || buf[a] == '#' || buf[a] == ';') continue;
+        const uint8_t *eq = memchr(buf + a, '=', end - a);
+        if (!eq) continue;
+        size_t ke = (size_t)(eq - buf);
+        while (ke > a && (buf[ke - 1] == ' ' || buf[ke - 1] == '\t')) --ke;
+        size_t v = (size_t)(eq - buf) + 1;
+        while (v < end && (buf[v] == ' ' || buf[v] == '\t')) ++v;
+        if (ke - a <= 13 || strncasecmp((const char *)buf + a, "package2_key_", 13) != 0) continue;
+        bool hex_suffix = true;
+        for (size_t p = a + 13; p < ke; ++p)
+            if (ksp_hex_nibble(buf[p]) < 0) { hex_suffix = false; break; }
+        if (!hex_suffix || end - v != 32) continue;
+        bool valid = true;
+        uint8_t kbytes[16];
+        for (int b = 0; b < 16; ++b) {
+            int hi = ksp_hex_nibble(buf[v + (size_t)b * 2]);
+            int lo = ksp_hex_nibble(buf[v + (size_t)b * 2 + 1]);
+            if (hi < 0 || lo < 0) { valid = false; break; }
+            kbytes[b] = (uint8_t)((hi << 4) | lo);
+        }
+        if (valid) memcpy(keys[n++], kbytes, 16);
+    }
+    return n;
+}
+
+static int blz_decompress(const uint8_t *comp, size_t comp_len, uint8_t **out, size_t *out_len) {
+    if (!comp || comp_len < 12) return -4;
+    uint32_t comp_size = u32le(comp + comp_len - 12);
+    uint32_t init_index = u32le(comp + comp_len - 8);
+    uint32_t add_size = u32le(comp + comp_len - 4);
+    if (comp_size < 12 || comp_size > comp_len || init_index > comp_size) return -4;
+    if (comp_len > 8u * 1024u * 1024u || add_size > 8u * 1024u * 1024u - comp_len) return -4;
+    size_t start_off = comp_len - comp_size;
+    size_t total = comp_len + add_size;
+    uint8_t *ro = malloc(total ? total : 1);
+    if (!ro) return -2;
+    memcpy(ro, comp, comp_len);
+    size_t index = (size_t)comp_size - (size_t)init_index;
+    size_t out_index = (size_t)comp_size + (size_t)add_size;
+    while (out_index > 0) {
+        if (index < 1) { free(ro); return -4; }
+        uint8_t control = ro[start_off + (--index)];
+        for (int bit = 0; bit < 8 && out_index > 0; ++bit) {
+            if (control & (0x80u >> bit)) {
+                if (index < 2) { free(ro); return -4; }
+                index -= 2;
+                uint16_t raw = (uint16_t)ro[start_off + index] |
+                               ((uint16_t)ro[start_off + index + 1] << 8);
+                size_t seg_off = (size_t)(raw & 0x0FFFu) + 3;
+                size_t seg_len = (size_t)((raw >> 12) & 0x0Fu) + 3;
+                if (seg_len > out_index) seg_len = out_index;
+                for (size_t j = 0; j < seg_len; ++j) {
+                    --out_index;
+                    if (start_off + out_index + seg_off >= total) { free(ro); return -4; }
+                    ro[start_off + out_index] = ro[start_off + out_index + seg_off];
+                }
+            } else {
+                if (index < 1) { free(ro); return -4; }
+                ro[start_off + (--out_index)] = ro[start_off + (--index)];
+            }
+        }
+    }
+    *out = ro;
+    *out_len = total;
+    return 0;
+}
+
+static int extract_from_ini1(const uint8_t *ini, size_t ini_len,
+                             const struct ksp_target *targets, int target_count,
+                             uint8_t out_modulus[256]) {
+    if (!ini || ini_len < 16 || memcmp(ini, "INI1", 4) != 0) return -3;
+    uint32_t declared_size = u32le(ini + 4);
+    uint32_t kip_count = u32le(ini + 8);
+    if (declared_size <= 16 || declared_size > ini_len ||
+        kip_count == 0 || kip_count > 80 || u32le(ini + 12) != 0)
+        return -3;
+
+    size_t off = 16;
+    for (uint32_t i = 0; i < kip_count; ++i) {
+        if (off + 0x100 > declared_size) return -3;
+        const uint8_t *kip = ini + off;
+        if (memcmp(kip, "KIP1", 4) != 0) return -3;
+        uint32_t text_csz = u32le(kip + 0x28);
+        uint32_t ro_dsz = u32le(kip + 0x34);
+        uint32_t ro_csz = u32le(kip + 0x38);
+        uint32_t data_csz = u32le(kip + 0x48);
+        if ((uint64_t)text_csz + (uint64_t)ro_csz + (uint64_t)data_csz > declared_size - off - 0x100)
+            return -3;
+        size_t klen = 0x100 + (size_t)text_csz + (size_t)ro_csz + (size_t)data_csz;
+
+        if (memcmp(kip + 4, "FS\0\0\0\0\0\0\0\0\0\0", 12) == 0) {
+            uint8_t digest[32];
+            char kip_hex[17];
+            ksp_sha256(digest, kip, klen);
+            for (int h = 0; h < 8; ++h) snprintf(kip_hex + h * 2, 3, "%02x", digest[h]);
+
+            int match = -1;
+            for (int t = 0; t < target_count; ++t) {
+                if (targets[t].hash && !strncasecmp(kip_hex, targets[t].hash, 16)) {
+                    match = t;
+                    break;
+                }
+            }
+            if (match < 0) return -4;
+
+            uint32_t base = targets[match].base;
+            if (ro_dsz > 8u * 1024u * 1024u || (uint64_t)base + 256u > ro_dsz) return -4;
+
+            const uint8_t *ro = NULL;
+            uint8_t *ro_alloc = NULL;
+            size_t ro_len = 0;
+            if (kip[0x1F] & 0x02u) {
+                int br = blz_decompress(kip + 0x100 + text_csz, ro_csz, &ro_alloc, &ro_len);
+                if (br != 0) return br;
+                if (ro_len != ro_dsz || ro_len < (size_t)base + 256u) {
+                    free(ro_alloc);
+                    return -4;
+                }
+                ro = ro_alloc;
+            } else {
+                if (ro_csz != ro_dsz || ro_csz < (size_t)base + 256u) return -4;
+                ro = kip + 0x100 + text_csz;
+            }
+
+            uint8_t cand[256];
+            memcpy(cand, ro + base, 256);
+            free(ro_alloc);
+            if ((cand[0] & 0x80u) == 0 || (cand[255] & 1u) == 0 ||
+                memcmp(cand, openpak_ksp_openpak, 256) == 0)
+                return -4;
+            memcpy(out_modulus, cand, 256);
+            return 0;
+        }
+        off += klen;
+    }
+    return -3;
+}
+
+static int try_extract_pkg2_at(const uint8_t *p, size_t rem,
+                               const uint8_t keys[][16], int key_count,
+                               const struct ksp_target *targets, int target_count,
+                               uint8_t out_modulus[256]) {
+    if (!p || rem < 0x200) return -3;
+    bool saw_magic = false;
+    for (int k = 0; k < key_count; ++k) {
+        uint8_t hdr[0x100];
+        if (!ksp_aes128_ctr(keys[k], p + 0x100, hdr, p + 0x100, sizeof(hdr))) continue;
+        if (memcmp(hdr + 0x50, "PK21", 4) != 0) continue;
+        saw_magic = true;
+
+        uint32_t sec0_sz = u32le(hdr + 0x60);
+        uint32_t sec1_sz = u32le(hdr + 0x64);
+        if (sec0_sz == 0 || sec0_sz > 16u * 1024u * 1024u || sec1_sz > 16u * 1024u * 1024u ||
+            (uint64_t)sec0_sz + (uint64_t)sec1_sz > rem - 0x200)
+            continue;
+
+        uint8_t hash0[32];
+        ksp_sha256(hash0, p + 0x200, sec0_sz);
+        if (memcmp(hash0, hdr + 0x80, 32) != 0) continue;
+
+        if (sec1_sz > 0) {
+            uint8_t hash1[32];
+            ksp_sha256(hash1, p + 0x200 + sec0_sz, sec1_sz);
+            if (memcmp(hash1, hdr + 0xA0, 32) != 0) return -3;
+            uint8_t *sec1 = malloc(sec1_sz);
+            if (!sec1) return -2;
+            bool dec1 = ksp_aes128_ctr(keys[k], hdr + 0x20, sec1, p + 0x200 + sec0_sz, sec1_sz);
+            int r = dec1 ? extract_from_ini1(sec1, sec1_sz, targets, target_count, out_modulus) : -3;
+            free(sec1);
+            if (r == 0 || r == -2 || r == -4) return r;
+        }
+
+        uint8_t *sec0 = malloc(sec0_sz);
+        if (!sec0) return -2;
+        if (!ksp_aes128_ctr(keys[k], hdr + 0x10, sec0, p + 0x200, sec0_sz)) {
+            free(sec0);
+            return -3;
+        }
+        int found = -3;
+        for (size_t at = 0; at + 16 <= sec0_sz; at += 4) {
+            if (memcmp(sec0 + at, "INI1", 4) != 0) continue;
+            uint32_t declared = u32le(sec0 + at + 4);
+            uint32_t kcnt = u32le(sec0 + at + 8);
+            if (declared <= 16 || declared > sec0_sz - at || kcnt == 0 || kcnt > 80 ||
+                u32le(sec0 + at + 12) != 0)
+                continue;
+            int r = extract_from_ini1(sec0 + at, sec0_sz - at, targets, target_count, out_modulus);
+            if (r == 0 || r == -2 || r == -4) {
+                found = r;
+                break;
+            }
+        }
+        free(sec0);
+        return found;
+    }
+    return saw_magic ? -3 : -1;
+}
+
+int openpak_ksp_extract_modulus_for(const uint8_t *pkg2, size_t pkg2_size,
+                                    const uint8_t *prod_keys, size_t keys_size,
+                                    const struct ksp_target *targets, int target_count,
+                                    uint8_t out_modulus[256]) {
+    if (!pkg2 || !prod_keys || !targets || target_count <= 0 || !out_modulus) return -3;
+    for (int t = 0; t < target_count; ++t)
+        if (!targets[t].hash || strlen(targets[t].hash) != 16) return -3;
+    uint8_t keys[64][16];
+    int key_count = parse_package2_keys(prod_keys, keys_size, keys, 64);
+    if (key_count == 0) return -1;
+    int r = try_extract_pkg2_at(pkg2, pkg2_size, keys, key_count, targets, target_count, out_modulus);
+    if (r == -1 && pkg2_size >= 0x4200)
+        r = try_extract_pkg2_at(pkg2 + 0x4000, pkg2_size - 0x4000, keys, key_count,
+                                targets, target_count, out_modulus);
+    return r;
+}
+
+int openpak_ksp_extract_modulus(const uint8_t *pkg2, size_t pkg2_size,
+                                const uint8_t *prod_keys, size_t keys_size,
+                                uint8_t out_modulus[256]) {
+#ifdef OPENPAK_HOST_TEST
+    if (strlen(openpak_test_ksp_hash) == 16) {
+        struct ksp_target extra[KSP_TARGET_COUNT + 1];
+        for (int i = 0; i < KSP_TARGET_COUNT; ++i) extra[i] = ksp_targets[i];
+        extra[KSP_TARGET_COUNT].hash = openpak_test_ksp_hash;
+        extra[KSP_TARGET_COUNT].base = 0x5550;
+        return openpak_ksp_extract_modulus_for(pkg2, pkg2_size, prod_keys, keys_size,
+                                               extra, KSP_TARGET_COUNT + 1, out_modulus);
+    }
+#endif
+    return openpak_ksp_extract_modulus_for(pkg2, pkg2_size, prod_keys, keys_size,
+                                           ksp_targets, KSP_TARGET_COUNT, out_modulus);
 }

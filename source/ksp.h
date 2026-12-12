@@ -15,7 +15,8 @@
 #define OPENPAK_KSP_FIRMWARE "23.0.0, 23.0.1 or 23.5.0"
 
 // OpenPak's KeySeedPackage-signing public modulus (RSA-2048, e = 65537, big endian).
-// Retail FS modulus must be supplied at runtime (sdmc:/config/openpak/ksp-retail-modulus.bin).
+// Retail FS modulus can be supplied at sdmc:/config/openpak/ksp-retail-modulus.bin, or
+// extracted at runtime from BuiltInSystem package2 using sdmc:/switch/prod.keys.
 extern const uint8_t openpak_ksp_openpak[256];
 
 // The firmwares whose FS this patch is cut for: 23.0.0 and 23.0.1 ship the same two FS KIPs
@@ -29,6 +30,23 @@ struct ksp_target {
     const char *hash;
     uint32_t base;
 };
+
+// Extract the 256-byte retail FS KSP modulus from Switch package2 (nx/package2 or 0x4000-prefixed
+// BCPKG2-1-Normal-Main) using package2_key_* entries from prod.keys.
+// Returns: 0 success, -1 no matching package2_key_* in prod.keys, -2 OOM,
+// -3 invalid package2 / section hash mismatch / INI1 or FS KIP missing,
+// -4 FS KIP hash not in targets or .rodata decompression/bounds/sanity check failed.
+int openpak_ksp_extract_modulus(const uint8_t *pkg2, size_t pkg2_size,
+                                const uint8_t *prod_keys, size_t keys_size,
+                                uint8_t out_modulus[256]);
+int openpak_ksp_extract_modulus_for(const uint8_t *pkg2, size_t pkg2_size,
+                                    const uint8_t *prod_keys, size_t keys_size,
+                                    const struct ksp_target *targets, int target_count,
+                                    uint8_t out_modulus[256]);
+
+#ifdef OPENPAK_HOST_TEST
+extern char openpak_test_ksp_hash[17];
+#endif
 
 // bootloader/patches.ini. enable: OpenPak's [FS:…] sections at the end of the file, any earlier
 // copy of them taken out first; disable: OpenPak's lines taken out, with any [FS:…] header that held

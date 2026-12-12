@@ -117,24 +117,27 @@ end writes nothing.
   An empty file at `/switch/openpak/save-data-cloud.dry-run` opts in to a dry run. A build compiled
   with `OPENPAK_KSP_DRY_RUN=1` also always runs dry, regardless of that file.
 
-### The retail bytes: supplied at runtime on the SD card
+### The retail bytes: extracted automatically on-console or supplied at runtime
 
 `src` has to be the retail modulus from the console's FS KIP:
 
-- **`openpak.nro` cannot safely read it from FS on HOS.** FS lives in `package2`, which is
-  encrypted with a key the NRO does not have (and must not ship). Attaching a debugger to the
-  running FS process is also unsafe: FS serves the SD card the NRO runs from, so suspending it
-  can hang the console.
-- **User-supplied runtime file (`sdmc:/config/openpak/ksp-retail-modulus.bin`).** OpenPak does not
-  distribute Nintendo's modulus bytes in source or binaries. Instead, `ksp_install` reads the
-  256-byte retail modulus at runtime from `sdmc:/config/openpak/ksp-retail-modulus.bin`. If that
-  file is missing or not 256 bytes, `ksp_install` skips Save Data Cloud cleanly without failing the
-  rest of the OpenPak switch and tells the user to place the file there. See the player
-  extraction steps at [Switch setup — Cloud saves](https://docs.openpak.org/players/setup/switch/#cloud-saves).
+- **`openpak.nro` never ships Nintendo's bytes.** OpenPak does not distribute Nintendo's modulus
+  bytes in source or binaries. Instead, `ksp_install` first checks for a cached 256-byte modulus at
+  `sdmc:/config/openpak/ksp-retail-modulus.bin`.
+- **On-console extraction (`BuiltInSystem` NAND + `sdmc:/switch/prod.keys`).** When the cached file
+  is missing, `openpak.nro` reads the user's `package2_key_*` entries from `sdmc:/switch/prod.keys`
+  (or `sdmc:/prod.keys`, dumped by the user with Lockpick_RCM), mounts the `0100000000000819` or
+  `010000000000081b` BuiltInSystem data archive (`nx/package2`), decrypts the `PK21` header and
+  sections in memory, finds the matching `FS` KIP by SHA-256 prefix, BLZ-decompresses `.rodata`,
+  slices the 256-byte modulus at `.rodata + 0x5550`, and caches it at
+  `sdmc:/config/openpak/ksp-retail-modulus.bin` (skipping the write in dry runs). If `prod.keys` is
+  missing or outdated, `ksp_install` skips Save Data Cloud cleanly without failing the rest of the
+  OpenPak switch and instructs the user to dump/update `prod.keys` with Lockpick_RCM. See
+  [Switch setup — Cloud saves](https://docs.openpak.org/players/setup/switch/#cloud-saves).
 - **hekate checks `src` before writing.** hekate compares `src` with the real FS KIP at every
   boot before writing `dst`, so a wrong file can only stop safely at hekate's prompt rather than
-  corrupting FS. When host-only tests run `make test`, `tools/test-system.py` supplies a synthetic
-  256-byte fixture.
+  corrupting FS. When host-only tests run `make test`, `tools/test-system.py` exercises both a
+  cached 256-byte fixture and full AES-CTR `package2` + `prod.keys` extraction.
 
 OpenPak's modulus (`dst`) is its public key; the saves server holds the private half.
 

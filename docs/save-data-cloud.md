@@ -117,22 +117,24 @@ end writes nothing.
   An empty file at `/switch/openpak/save-data-cloud.dry-run` opts in to a dry run. A build compiled
   with `OPENPAK_KSP_DRY_RUN=1` also always runs dry, regardless of that file.
 
-### The retail bytes: shipped, not read from the console
+### The retail bytes: supplied at runtime on the SD card
 
-`src` has to be the retail modulus. There were two ways to get it to the NRO:
+`src` has to be the retail modulus from the console's FS KIP:
 
-- **Read it at run time from the console's FS KIP.** The NRO cannot do this. FS lives in package2,
-  which is encrypted with a key the NRO does not have (and must not ship). The other way is to
-  attach a debugger to the running FS process, but FS serves the SD card the NRO itself runs from,
-  so a debug-attach that suspends it could hang the console. Either option would add key handling
-  or a new hang risk to defend a 256-byte public value.
-- **Ship it as a public-key constant (chosen).** Atmosphère ships Nintendo's NCA header and ACID
-  moduli the same way. hekate compares `src` with the real KIP at every boot before writing, so a
-  wrong constant can only stop the boot at hekate's prompt; it cannot patch the wrong bytes. The
-  constant is pinned by SHA-256 in `source/ksp.c` and `source/ksp_test.c`. When the owner-local
-  decrypted 23.0.x and 23.5.0 FS dumps are in the workspace, `make test` also checks it against all
-  four real KIPs and applies the block to them the way hekate does: 256 bytes change, all inside
-  `.rodata` 0x5550–0x564F.
+- **`openpak.nro` cannot safely read it from FS on HOS.** FS lives in `package2`, which is
+  encrypted with a key the NRO does not have (and must not ship). Attaching a debugger to the
+  running FS process is also unsafe: FS serves the SD card the NRO runs from, so suspending it
+  can hang the console.
+- **User-supplied runtime file (`sdmc:/config/openpak/ksp-retail-modulus.bin`).** OpenPak does not
+  distribute Nintendo's modulus bytes in source or binaries. Instead, `ksp_install` reads the
+  256-byte retail modulus at runtime from `sdmc:/config/openpak/ksp-retail-modulus.bin`. If that
+  file is missing or not 256 bytes, `ksp_install` skips Save Data Cloud cleanly without failing the
+  rest of the OpenPak switch and tells the user to place the file there. See the player
+  extraction steps at [Switch setup — Cloud saves](https://docs.openpak.org/players/setup/switch/#cloud-saves).
+- **hekate checks `src` before writing.** hekate compares `src` with the real FS KIP at every
+  boot before writing `dst`, so a wrong file can only stop safely at hekate's prompt rather than
+  corrupting FS. When host-only tests run `make test`, `tools/test-system.py` supplies a synthetic
+  256-byte fixture.
 
 OpenPak's modulus (`dst`) is its public key; the saves server holds the private half.
 

@@ -102,13 +102,16 @@ offered there.
 ## Save Data Cloud
 
 On firmware **23.0.0/23.0.1/23.5.0**, selecting OpenPak also lets the console's FS accept save-transfer
-key-seed packages signed by OpenPak's saves server: hekate swaps FS's KeySeedPackage-signing
-modulus (`.rodata` `0x5550`, 256 bytes) for OpenPak's at every boot. Two edits do it:
+key-seed packages signed by OpenPak's saves server when the user supplies their console's 256-byte
+retail FS KSP modulus at `sdmc:/config/openpak/ksp-retail-modulus.bin`
+([extraction steps](https://docs.openpak.org/players/setup/switch/#cloud-saves)): hekate swaps FS's
+KeySeedPackage-signing modulus (`.rodata` `0x5550`, 256 bytes) for OpenPak's at every boot. Two edits do it:
 OpenPak's `[FS:34383ee799926340]`/`[FS:fdaf163288e10805]`/`[FS:01ed6b874c1fef41]`/`[FS:7b902837f2002749]`
 sections in `bootloader/patches.ini` (appended; everything else in the file kept byte for byte), and
 `kip1patch=openpak_ksp` in the hekate launch entries that boot the MMC the app runs on (never a
-`stock=1` entry). hekate checks the retail bytes before writing and skips any other FS, and this
-works under stock Atmosphère too. Selecting **Nintendo** removes both. Every change is logged to
+`stock=1` entry). If `ksp-retail-modulus.bin` is absent or not 256 bytes, only Save Data Cloud is
+skipped while the rest of OpenPak activates normally. hekate checks the retail bytes before writing
+and skips any other FS, and this works under stock Atmosphère too. Selecting **Nintendo** removes both. Every change is logged to
 `/switch/openpak/system/save-data-cloud.log`. Starting with v0.3.22, the default build applies
 the patch when selecting OpenPak; reboot through the matching hekate entry to activate it.
 v0.3.23 corrects the retail key slot; update and reapply if using v0.3.22 or earlier.

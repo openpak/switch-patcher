@@ -3,6 +3,17 @@
 Generated from git history on 2026-09-15. `git log` stays the source
 of truth; this file is the readable summary.
 
+## v0.6.1 — 2026-12-26
+
+- **Homebrew Menu (NRO) installs from the OpenPak eShop (`openpak/prds#778`):**
+  - Bundled `openpak-fetchd` v0.2.0 (protocol v3), enabling live eShop capability probing and
+    direct SD-card NRO installs, updates, and clean uninstalls (preserving user config files)
+    with SHA-256 verification and zero idle network sessions.
+  - Added `tools/atmosphere-nro-wake.patch` to `ams_mitm-1.12.3.kip` (`dns_mitm` wake hook for
+    `.nro-probe.` and `.nro-claim.` on `*.savanna.srv.nintendo.net`).
+  - Added `v0.6.0`'s `package3-openpak` hashes to `openpak_package_outdated()` so existing
+    consoles upgrade cleanly when re-applying OpenPak.
+
 ## v0.6.0 — 2026-12-23
 
 - **Full-screen Borealis Setup Wizard, Diagnostics & contextual video guides:**

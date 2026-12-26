@@ -1,0 +1,60 @@
+--- a/stratosphere/ams_mitm/source/dns_mitm/dnsmitm_host_redirection.cpp
++++ b/stratosphere/ams_mitm/source/dns_mitm/dnsmitm_host_redirection.cpp
+@@ -385,9 +385,57 @@
+         }
+     }
+ 
++        static bool HandleOpenPakNroWake(ams::socket::InAddrT *out, const char *hostname) {
++            if (hostname == nullptr) {
++                return false;
++            }
++            /* Match <32 lowercase hex>.nro-probe.hac.<env>.savanna.srv.nintendo.net or .nro-claim.hac.… */
++            for (size_t i = 0; i < 32; ++i) {
++                const char c = hostname[i];
++                if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
++                    return false;
++                }
++            }
++            const char *wake_path = nullptr;
++            const char *rest = nullptr;
++            if (std::strncmp(hostname + 32, ".nro-probe.hac.", 15) == 0) {
++                wake_path = "/openpak-fetchd/nro.probe";
++                rest = hostname + 47;
++            } else if (std::strncmp(hostname + 32, ".nro-claim.hac.", 15) == 0) {
++                wake_path = "/openpak-fetchd/nro.claim";
++                rest = hostname + 47;
++            } else {
++                return false;
++            }
++            static constexpr const char Suffix[] = ".savanna.srv.nintendo.net";
++            static constexpr size_t SuffixLen = sizeof(Suffix) - 1;
++            const size_t rlen = std::strlen(rest);
++            if (rlen <= SuffixLen || std::strcmp(rest + rlen - SuffixLen, Suffix) != 0) {
++                return false;
++            }
++            mitm::fs::CreateAtmosphereSdDirectory("/openpak-fetchd");
++            mitm::fs::DeleteAtmosphereSdFile(wake_path);
++            if (R_SUCCEEDED(mitm::fs::CreateAtmosphereSdFile(wake_path, 33, 0))) {
++                FsFile f;
++                if (R_SUCCEEDED(mitm::fs::OpenAtmosphereSdFile(std::addressof(f), wake_path, ams::fs::OpenMode_Write))) {
++                    char buf[33];
++                    std::memcpy(buf, hostname, 32);
++                    buf[32] = '\n';
++                    fsFileWrite(std::addressof(f), 0, buf, sizeof(buf), FsWriteOption_Flush);
++                    fsFileClose(std::addressof(f));
++                }
++            }
++            *out = { 0 };
++            return true;
++        }
++
+     bool GetRedirectedHostByName(ams::socket::InAddrT *out, const char *hostname) {
+         std::scoped_lock lk(g_redirection_lock);
+ 
++        if (HandleOpenPakNroWake(out, hostname)) {
++            return true;
++        }
++
+         char expanded[0x200];
+         const char *target = hostname;
+         if (g_env_id[0] != '\x00' && std::strchr(hostname, '%') != nullptr) {

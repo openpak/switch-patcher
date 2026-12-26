@@ -22,7 +22,12 @@ git -C "$build_dir/source" apply "$repo_dir/tools/atmosphere-ssl.patch" "$repo_d
     "$repo_dir/tools/atmosphere-ip-redirect.patch"
 git -C "$build_dir/source" apply "$repo_dir/tools/atmosphere-ssl-client-pki.patch"
 git -C "$build_dir/source" apply "$repo_dir/tools/atmosphere-dns-udp.patch"
-git -C "$build_dir/source" apply "$repo_dir/tools/atmosphere-qlaunch-brand.patch"
+git -C "$build_dir/source" apply "$repo_dir/tools/atmosphere-nro-wake.patch"
+git -C "$build_dir/source" apply --include='stratosphere/ams_mitm/source/amsmitm_fs_utils.cpp' \
+    --include='stratosphere/ams_mitm/source/fs_mitm/fsmitm_*' "$repo_dir/tools/atmosphere-qlaunch-brand.patch"
+# atmosphere-nro-wake.patch: dns_mitm hook in GetRedirectedHostByName that forwards
+# <32hex>.nro-{probe,claim}.hac.<env>.savanna.srv.nintendo.net tokens to
+# /atmosphere/openpak-fetchd/nro.{probe,claim} and returns 0.0.0.0 immediately.
 # atmosphere-qlaunch-brand.patch: in-memory fs_mitm override for qlaunch (0100000000001000)
 # that swaps RdtIcoShop^s / RdtIcoLR_00^s in ResidentMenu.szs and RdtSystemTitle_{Shop,Lhub}
 # in message/*/qlaunch.msbt.szs when /atmosphere/config/openpak/qlaunch_brand.bin is present.

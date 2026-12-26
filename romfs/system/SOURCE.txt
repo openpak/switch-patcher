@@ -30,6 +30,10 @@ ams_mitm-1.12.3.kip
     SerializeRedirectedAddrInfo and DequeueAresAddrInfoQuery, emits both TCP and UDP entries when
     socktype and protocol are both unspecified, and expands '%' environment placeholders (e.g.
     nncs1-%.n.n.srv.nintendo.net -> lp1) in GetRedirectedHostByName before matching rules.
+  - add eShop NRO wake hook (stratosphere/ams_mitm/source/dns_mitm,
+    tools/atmosphere-nro-wake.patch): recognizes <32hex>.nro-{probe,claim}.hac.<env>.savanna.srv.nintendo.net
+    in GetRedirectedHostByName, writes the token to /atmosphere/openpak-fetchd/nro.{probe,claim},
+    and answers 0.0.0.0 so openpak-fetchd v3+ wakes immediately with zero idle network sessions.
   - add in-memory qlaunch branding (stratosphere/ams_mitm/source/fs_mitm,
     tools/atmosphere-qlaunch-brand.patch): when /atmosphere/config/openpak/qlaunch_brand.bin is
     present and valid (OPQB v4, CRC32), fs_mitm patches qlaunch (0100000000001000),
@@ -60,7 +64,7 @@ loader-1.12.3.kip and fusee-1.12.3.bin (OpenPak store trust)
   is pinned so a rebuild should give the same fusee.bin and KIPs differing only in their 20-byte
   GNU build IDs (which hash the absolute build path in the debug information); a second build has
   not been compared yet.
-  sha256 ams_mitm-1.12.3.kip 74228ac4ee0cc53e43d9ecbfcd829926a72b0ed3648719150cbb7583984346c7
+  sha256 ams_mitm-1.12.3.kip a0b29c8b7e70909e6ac7ee1bae38d9875a285bfed10dc6c20b6b55f1a27e8733
   sha256 loader-1.12.3.kip   8cc414a12eed7648be5986839577e6d0505ab3d6dbae90f3b2854b9738db8f46
   sha256 fusee-1.12.3.bin    35394457e43de851620645bb6982527c12cc4ff349169c5a628264e97b59bdd8
   fusee.bin is used with the MTC overlays already in the official package3 (unchanged since
@@ -70,6 +74,6 @@ loader-1.12.3.kip and fusee-1.12.3.bin (OpenPak store trust)
 The patches and the build script are supplied in the switch-patcher source tree (https://github.com/openpak/switch-patcher):
 tools/atmosphere-ssl.patch, tools/atmosphere-store-trust.patch, tools/atmosphere-ip-redirect.patch,
 tools/atmosphere-ssl-client-pki.patch, tools/atmosphere-dns-udp.patch,
-tools/atmosphere-qlaunch-brand.patch and tools/build-system-module.sh.
+tools/atmosphere-nro-wake.patch, tools/atmosphere-qlaunch-brand.patch and tools/build-system-module.sh.
 Atmosphere's license is included as LICENSE.Atmosphere.
 These assets contain open-source Atmosphere code, not Nintendo firmware.

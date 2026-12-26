@@ -46,8 +46,8 @@ if a.old_store_package3:
     OLD_STORE['206daf3ce38328c616163f9ffe7f3c351bcba65232432a1b84eb5265a1bcde9e']=(1,a.old_store_package3)
 # What the builder makes from the official 1.12.3 package (sha a5b37d0a…): ams_mitm alone, and
 # ams_mitm (with bsd_mitm) + Loader + fusee.
-PREVIOUS_SHA='7b1be0c91f30f9865e86b4493843d81c3d78bc35b46d1f7b5451db198ba8c500'
-STORE_SHA='e2d303d3e03b475c2dc138ea9790b7b9e01526f857518971287ce5d42d325161'
+PREVIOUS_SHA='27abf503d7f5ffa44e586349b1c1c3672e92b2414e680279fdde4124a7085702'
+STORE_SHA='66a6a4cd0dbaf3bd387f2c35fa925eff224c3f44670a8f9b2068b76249f02bb1'
 assert (repo/'romfs/mark.rgba').stat().st_size == 56*56*4, 'run tools/render-icon.sh'
 assert (repo/'romfs/qlaunch_brand.bin').stat().st_size == 49952, 'run tools/render-qlaunch-brand.py'
 with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:

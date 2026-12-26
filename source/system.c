@@ -925,6 +925,8 @@ static bool package_is_ours(const char *file,const uint8_t *kip,size_t kn,const 
 // 1.12.2 shipped with both 32 and 120 redirect rules. Keep both variants for upgrades.
 int openpak_package_outdated(void) {
     static const struct { const char *sha256; int age; } known[] = {
+        {"66a6a4cd0dbaf3bd387f2c35fa925eff224c3f44670a8f9b2068b76249f02bb1", 1}, // 1.12.3 store (v0.6.1, pre-wildcard-fix)
+        {"27abf503d7f5ffa44e586349b1c1c3672e92b2414e680279fdde4124a7085702", 1}, // 1.12.3 ams_mitm only (v0.6.1, pre-wildcard-fix)
         {"e2d303d3e03b475c2dc138ea9790b7b9e01526f857518971287ce5d42d325161", 1}, // 1.12.3 store (v0.6.0, pre-nro-wake)
         {"7b1be0c91f30f9865e86b4493843d81c3d78bc35b46d1f7b5451db198ba8c500", 1}, // 1.12.3 ams_mitm only (v0.6.0, pre-nro-wake)
         {"be2e9e11cf0ef736e5acbf9e09bf60997421710dceff085022d9968d2a2f42de", 1}, // 1.12.2 store, 120 redirects
@@ -1734,7 +1736,7 @@ SdCheck inspect_package(void) {
     if(!exists(OPENPAK_PACKAGE))return c;
     size_t n=0;
     uint8_t *p=read_file(OPENPAK_PACKAGE,&n,false);
-    bool current=p && fingerprint(p,n,"66a6a4cd0dbaf3bd387f2c35fa925eff224c3f44670a8f9b2068b76249f02bb1");
+    bool current=p && fingerprint(p,n,"f9e5455323614579f753512044661443ba1de6645f6f667676f80b7febf3edda");
     free(p);
     if(current) {
         c.level=CHECK_OK;c.detail="Matches the current OpenPak boot package.";c.advice="No change needed.";

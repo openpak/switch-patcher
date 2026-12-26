@@ -205,23 +205,28 @@ static char *slurp(const char *path, long *len_out) {
     return buf;
 }
 
-// dns_mitm's own matcher (wildcardcmp): '*' matches any run of characters, everything else is
-// literal. Used to make sure nothing we write is answered by dns_mitm for the NAT-check names.
+// Glob matcher for dns_mitm host rules: '*' matches any run of characters, everything else
+// is literal. Backtracks pattern to w on mismatch (unlike clibs/wildcardcmp, which turned
+// '*.ea.com' into a subsequence match hitting *.r2.cloudflarestorage.com and *.steamgriddb.com).
 bool openpak_glob(const char *pattern, const char *string) {
+    if (!pattern || !string) return false;
     const char *w = NULL, *s = NULL;
-    for (;;) {
-        if (!*string) {
-            if (!*pattern || *pattern == '*') return true;
-            if (!s || !*s) return false;
-            string = s++; pattern = w; continue;
-        }
-        if (*pattern != *string) {
-            if (*pattern == '*') { w = ++pattern; s = string; if (*pattern) continue; return true; }
-            if (w) { string++; continue; }
+    while (*string) {
+        if (*pattern == '*') {
+            w = ++pattern;
+            s = string;
+        } else if (*pattern == *string) {
+            pattern++;
+            string++;
+        } else if (w) {
+            pattern = w;
+            string = ++s;
+        } else {
             return false;
         }
-        pattern++; string++;
     }
+    while (*pattern == '*') pattern++;
+    return *pattern == '\0';
 }
 
 // The rules as they are written: family wildcards and exact rules first, overrides last.

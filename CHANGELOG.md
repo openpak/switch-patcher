@@ -3,6 +3,19 @@
 Generated from git history on 2026-09-15. `git log` stays the source
 of truth; this file is the readable summary.
 
+## v0.6.2 — 2026-12-26
+
+- **Fix `dns_mitm` wildcard matching bug (`openpak/prds#781`):**
+  - Added `tools/atmosphere-dns-wildcard.patch` to `ams_mitm-1.12.3.kip`, replacing upstream
+    Atmosphère's `clibs/wildcardcmp` (which never reset `pattern = w` on mismatch and turned
+    `*.ea.com` into a non-contiguous subsequence match, redirecting Cloudflare R2 theme downloads
+    in Themezer and SteamGridDB requests in Tico to OpenPak with HTTP 404) with a standard
+    backtracking glob matcher.
+  - Fixed the same copied glob matcher in `source/hosts.c` (`openpak_glob`, with regression tests
+    in `source/hosts_test.c`) and bundled `openpak-fetchd` v0.2.1 (`fd_glob` / `fd_glob_ci`).
+  - Recognized `v0.6.1`'s `package3-openpak` hashes in `openpak_package_outdated()` so existing
+    consoles upgrade cleanly on re-apply.
+
 ## v0.6.1 — 2026-12-26
 
 - **Homebrew Menu (NRO) installs from the OpenPak eShop (`openpak/prds#778`):**

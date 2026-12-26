@@ -68,6 +68,19 @@ int main(void) {
     assert(wild && nncs2 && nncs2 > wild);
     assert(openpak_glob("*.nintendo.net", "nncs1-%.n.n.srv.nintendo.net"));   // the matcher itself
     assert(!openpak_glob("*.s.n.srv.nintendo.net", "nncs1-%.n.n.srv.nintendo.net"));
+    assert(openpak_glob("*.ea.com", "accounts.ea.com"));
+    assert(openpak_glob("*.ea.com", "spring18.gosredirector.ea.com"));
+    assert(openpak_glob("*.ea.com", "a.ea.com.ea.com"));
+    assert(!openpak_glob("*.ea.com", "ea.com"));
+    assert(!openpak_glob("*.ea.com", "accounts.ea.com.evil.org"));
+    // Regressions for the clibs/wildcardcmp subsequence-matching bug:
+    assert(!openpak_glob("*.ea.com", "themezer.369b61bc4ba6857084011528601a3a1d.r2.cloudflarestorage.com"));
+    assert(!openpak_glob("*.ea.com", "www.steamgriddb.com"));
+    assert(!openpak_glob("*.ea.com", "cdn2.steamgriddb.com"));
+    assert(!openpak_glob("*.ea.com", "storage.googleapis.com"));
+    assert(!openpak_glob("*.ea.com", "s3.us-east-1.amazonaws.com"));
+    assert(!openpak_glob("*.ea.com", "store.steampowered.com"));
+    assert(openpak_glob("*ooba*", "foobar"));
     assert(!strstr(after, "192.168.1.50 example.invalid"));    // parked in default.txt.bak
     assert(strstr(after, "10.0.0.7 *.nintendo.com"));          // our entries written
     assert(strstr(after, "10.0.0.7 nintendo.net"));            // the apex too

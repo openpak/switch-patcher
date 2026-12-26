@@ -30,6 +30,11 @@ ams_mitm-1.12.3.kip
     SerializeRedirectedAddrInfo and DequeueAresAddrInfoQuery, emits both TCP and UDP entries when
     socktype and protocol are both unspecified, and expands '%' environment placeholders (e.g.
     nncs1-%.n.n.srv.nintendo.net -> lp1) in GetRedirectedHostByName before matching rules.
+  - fix dns_mitm wildcard matcher (stratosphere/ams_mitm/source/dns_mitm,
+    tools/atmosphere-dns-wildcard.patch): replaces clibs/wildcardcmp (which never resets
+    pattern = w on mismatch, turning '*.ea.com' into a subsequence match that hijacked
+    unrelated hosts such as *.r2.cloudflarestorage.com and *.steamgriddb.com) with a standard
+    backtracking glob matcher.
   - add eShop NRO wake hook (stratosphere/ams_mitm/source/dns_mitm,
     tools/atmosphere-nro-wake.patch): recognizes <32hex>.nro-{probe,claim}.hac.<env>.savanna.srv.nintendo.net
     in GetRedirectedHostByName, writes the token to /atmosphere/openpak-fetchd/nro.{probe,claim},
@@ -64,7 +69,7 @@ loader-1.12.3.kip and fusee-1.12.3.bin (OpenPak store trust)
   is pinned so a rebuild should give the same fusee.bin and KIPs differing only in their 20-byte
   GNU build IDs (which hash the absolute build path in the debug information); a second build has
   not been compared yet.
-  sha256 ams_mitm-1.12.3.kip a0b29c8b7e70909e6ac7ee1bae38d9875a285bfed10dc6c20b6b55f1a27e8733
+  sha256 ams_mitm-1.12.3.kip d43fdb91ce94b23408089e495da2c1fcd8c1926f318c3a70979ac58d8a9924d7
   sha256 loader-1.12.3.kip   8cc414a12eed7648be5986839577e6d0505ab3d6dbae90f3b2854b9738db8f46
   sha256 fusee-1.12.3.bin    35394457e43de851620645bb6982527c12cc4ff349169c5a628264e97b59bdd8
   fusee.bin is used with the MTC overlays already in the official package3 (unchanged since
@@ -74,6 +79,7 @@ loader-1.12.3.kip and fusee-1.12.3.bin (OpenPak store trust)
 The patches and the build script are supplied in the switch-patcher source tree (https://github.com/openpak/switch-patcher):
 tools/atmosphere-ssl.patch, tools/atmosphere-store-trust.patch, tools/atmosphere-ip-redirect.patch,
 tools/atmosphere-ssl-client-pki.patch, tools/atmosphere-dns-udp.patch,
-tools/atmosphere-nro-wake.patch, tools/atmosphere-qlaunch-brand.patch and tools/build-system-module.sh.
+tools/atmosphere-dns-wildcard.patch, tools/atmosphere-nro-wake.patch,
+tools/atmosphere-qlaunch-brand.patch and tools/build-system-module.sh.
 Atmosphere's license is included as LICENSE.Atmosphere.
 These assets contain open-source Atmosphere code, not Nintendo firmware.

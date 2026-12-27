@@ -58,6 +58,7 @@ SPLAY_LABEL = "OpenPak Rewards"
 # so BC1 opaque blocks blend with zero visible seam against BFLYT solid fills.
 BG_NAVY = (0x10, 0x28, 0x3A, 0xFF)
 TEAL = (0x53, 0xD3, 0xC4, 0xFF)
+BLURPLE = (0x58, 0x65, 0xF2, 0xFF)
 GOLD = (0xE8, 0xA8, 0x18, 0xFF)
 BG_HEX = "#10283a"
 TEAL_HEX = "#53d3c4"
@@ -142,6 +143,18 @@ SPLAY_ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 32" 
         fill="#fff" stroke="#fff" stroke-width="2.0" stroke-linejoin="round"/>
 </svg>
 """
+
+
+# Symmetric silhouette with open eye cutouts for the mirrored HOME texture.
+DISCORD_ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 32">
+  <path fill="#fff" fill-rule="evenodd" d="
+    M2 24 Q1 14 7 6 Q11 3.5 15 3 L16.3 5.6 Q20 5 23.7 5.6 L25 3
+    Q29 3.5 33 6 Q39 14 38 24 Q34 27.5 28 29 L25.5 25
+    Q29.5 23.8 31 22 L29.5 21.3 Q20 26 10.5 21.3 L9 22
+    Q10.5 23.8 14.5 25 L12 29 Q6 27.5 2 24 Z
+    M16.8 16.3 a3 3.6 0 1 1 -6 0 a3 3.6 0 1 1 6 0
+    M29.2 16.3 a3 3.6 0 1 1 -6 0 a3 3.6 0 1 1 6 0"/>
+</svg>"""
 
 
 def render_svg_rgba(svg_text: str, width: int, height: int, scale: int = 4) -> list[list[tuple[int, int, int, int]]]:
@@ -394,6 +407,7 @@ def build_brand_blob(
     lhub_label: str = LHUB_LABEL,
     overlay_msg_label: str = OVERLAY_MSG_LABEL,
     splay_label: str = SPLAY_LABEL,
+    *, discord: bool = False,
 ):
     shop_rgba = render_svg_rgba(SHOP_ICON_SVG, 40, 40, scale=4)
     shop_half = [[shop_rgba[y][x][3] for x in range(20)] for y in range(40)]
@@ -411,7 +425,7 @@ def build_brand_blob(
     badge_rgba = render_svg_rgba(OVERLAY_BADGE_SVG, 64, 64, scale=4)
     overlay_badge_bc3 = encode_bc3_tegra(badge_rgba, expected_size=4096, bh_log2=1)
 
-    splay_rgba = render_svg_rgba(SPLAY_ICON_SVG, 40, 32, scale=4)
+    splay_rgba = render_svg_rgba(DISCORD_ICON_SVG if discord else SPLAY_ICON_SVG, 40, 32, scale=4)
     splay_half = [[splay_rgba[y][x][3] for x in range(20)] for y in range(32)]
     splay_bc4 = encode_bc4_tegra(splay_half, expected_size=512, bh_log2=0)
 
@@ -428,8 +442,8 @@ def build_brand_blob(
         + pack_label(overlay_msg_label)
         + overlay_badge_bc3
         + splay_bc4
-        + pack_label(splay_label)
-        + bytes(GOLD)
+        + pack_label("Discord" if discord else splay_label)
+        + bytes(BLURPLE if discord else GOLD)
     )
     crc = zlib.crc32(body) & 0xFFFFFFFF
     flags = (
@@ -442,7 +456,7 @@ def build_brand_blob(
     return blob, shop_bc4, lhub_bc1, lion_home_bc1, lion_full_bc1, overlay_badge_bc3, splay_bc4
 
 
-def save_preview(shop_bc4: bytes, lhub_bc1: bytes, lion_home_bc1: bytes, lion_full_bc1: bytes, overlay_badge_bc3: bytes, splay_bc4: bytes, out_path: Path) -> None:
+def save_preview(shop_bc4: bytes, lhub_bc1: bytes, lion_home_bc1: bytes, lion_full_bc1: bytes, overlay_badge_bc3: bytes, splay_bc4: bytes, out_path: Path, tint=GOLD) -> None:
     shop_half = decode_bc4_tegra(shop_bc4, 20, 40)
     shop_40 = [row + list(reversed(row)) for row in shop_half]
     splay_half = decode_bc4_tegra(splay_bc4, 20, 32)
@@ -496,8 +510,8 @@ def save_preview(shop_bc4: bytes, lhub_bc1: bytes, lion_home_bc1: bytes, lion_fu
     sheet = Image.new("RGB", (820, 380), (24, 24, 28))
     sheet.paste(shop_tile((45, 45, 45), (60, 60, 60), TEAL[:3]), (20, 16))
     sheet.paste(lhub_tile((45, 45, 45)), (178, 16))
-    sheet.paste(splay_tile((45, 45, 45), (60, 60, 60), GOLD[:3]), (336, 16))
-    sheet.paste(splay_tile((235, 235, 235), (255, 255, 255), GOLD[:3]), (494, 16))
+    sheet.paste(splay_tile((45, 45, 45), (60, 60, 60), tint[:3]), (336, 16))
+    sheet.paste(splay_tile((235, 235, 235), (255, 255, 255), tint[:3]), (494, 16))
     badge_dark = Image.new("RGBA", (144, 144), (45, 45, 45, 255))
     badge_dark.alpha_composite(badge_img.resize((112, 112), Image.Resampling.NEAREST), (16, 16))
     sheet.paste(badge_dark.convert("RGB"), (652, 16))
@@ -512,12 +526,15 @@ def main() -> int:
     ap.add_argument("-o", "--out", type=Path, default=repo / "romfs/qlaunch_brand.bin")
     ap.add_argument("--preview", type=Path, default=None, help="Optional PNG preview path")
     ap.add_argument("--check", action="store_true", help="Verify existing file matches generated output")
+    ap.add_argument("--discord", action="store_true", help="Brand GameShare for the Discord applet")
     args = ap.parse_args()
+    if args.discord and args.out.resolve() == (repo / "romfs/qlaunch_brand.bin").resolve():
+        ap.error("Use --out for the optional Discord package")
 
-    blob, shop_bc4, lhub_bc1, lion_home_bc1, lion_full_bc1, overlay_badge_bc3, splay_bc4 = build_brand_blob()
+    blob, shop_bc4, lhub_bc1, lion_home_bc1, lion_full_bc1, overlay_badge_bc3, splay_bc4 = build_brand_blob(discord=args.discord)
     if args.preview:
         args.preview.parent.mkdir(parents=True, exist_ok=True)
-        save_preview(shop_bc4, lhub_bc1, lion_home_bc1, lion_full_bc1, overlay_badge_bc3, splay_bc4, args.preview)
+        save_preview(shop_bc4, lhub_bc1, lion_home_bc1, lion_full_bc1, overlay_badge_bc3, splay_bc4, args.preview, BLURPLE if args.discord else GOLD)
         print(f"preview: {args.preview}")
 
     if args.check:

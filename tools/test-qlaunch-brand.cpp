@@ -278,7 +278,7 @@ void TestRealRomfs(const fs::path &romfs_dir, const BrandPayload &brand) {
         assert(orig_map.size() == patched_map.size());
         assert(Utf16ToAscii(patched_map.at("RdtSystemTitle_Shop")) == "OpenPak eShop");
         assert(Utf16ToAscii(patched_map.at("RdtSystemTitle_Lhub")) == "OpenPak Community");
-        assert(Utf16ToAscii(patched_map.at("RdtSystemTitle_Splay")) == "OpenPak Rewards");
+        assert(Utf16ToAscii(patched_map.at("RdtSystemTitle_Splay")) == brand.splay_label);
         for (const auto &[k, v] : orig_map) {
             if (k == "RdtSystemTitle_Shop" || k == "RdtSystemTitle_Lhub" || k == "RdtSystemTitle_Splay") continue;
             assert(patched_map.at(k) == v);
@@ -392,12 +392,14 @@ void TestRealOverlay(const fs::path &ovl_dir, const BrandPayload &brand) {
 } // namespace
 
 int main(int argc, char **argv) {
+    bool discord = false;
     fs::path brand_path = "romfs/qlaunch_brand.bin";
     fs::path romfs_dir;
     fs::path lion_path;
     fs::path ovl_dir;
     for (int i = 1; i < argc; ++i) {
-        if (std::strcmp(argv[i], "--brand") == 0 && i + 1 < argc) {
+        if (std::strcmp(argv[i], "--discord") == 0) discord = true;
+        else if (std::strcmp(argv[i], "--brand") == 0 && i + 1 < argc) {
             brand_path = argv[++i];
         } else if (std::strcmp(argv[i], "--romfs") == 0 && i + 1 < argc) {
             romfs_dir = argv[++i];
@@ -414,7 +416,7 @@ int main(int argc, char **argv) {
     assert(std::string(brand.shop_label) == "OpenPak eShop");
     assert(std::string(brand.lhub_label) == "OpenPak Community");
     assert(std::string(brand.overlay_msg_label) == "Sent a new message");
-    assert(std::string(brand.splay_label) == "OpenPak Rewards");
+    assert(std::string(brand.splay_label) == (discord ? "Discord" : "OpenPak Rewards"));
 
     // Verify single-bit corruption is caught by CRC32
     blob[100] ^= 0x01;

@@ -1873,6 +1873,37 @@ index 470753f..4c50e6b 100644
                          AMS_UNREACHABLE_DEFAULT_CASE();
                      }
                  }
+@@ -1093,7 +1248,29 @@ namespace ams::mitm::fs {
+             /* Save metadata to the SD card, to save on memory space. */
+             {
+                 R_ABORT_UNLESS(fsFileFlush(std::addressof(metadata_file)));
+-                out_infos->emplace_back(header->dir_hash_table_ofs, metadata_size, DataSourceType::Metadata, new RemoteFile(metadata_file));
++                /* OpenPak: keep small system-applet RomFS metadata (qlaunch/BrowserDll/overlayDisp)
++                 * in RAM so HOME Menu and System Settings never hit the SD card on file lookups. */
++                bool kept_in_memory = false;
++                if ((m_program_id == ncm::SystemAppletId::Qlaunch ||
++                     m_program_id.value == UINT64_C(0x0100000000000803) ||
++                     m_program_id.value == UINT64_C(0x010000000000100C)) &&
++                    metadata_size > 0 && metadata_size <= 256_KB) {
++                    auto *meta_buf = static_cast<u8 *>(AllocateTracked(AllocationType_Memory, metadata_size));
++                    if (meta_buf != nullptr) {
++                        u64 out_read = 0;
++                        if (R_SUCCEEDED(fsFileRead(std::addressof(metadata_file), 0, meta_buf, metadata_size, FsReadOption_None, std::addressof(out_read))) &&
++                            out_read == metadata_size) {
++                            fsFileClose(std::addressof(metadata_file));
++                            out_infos->emplace_back(header->dir_hash_table_ofs, metadata_size, DataSourceType::Memory, meta_buf);
++                            kept_in_memory = true;
++                        } else {
++                            FreeTracked(AllocationType_Memory, meta_buf, metadata_size);
++                        }
++                    }
++                }
++                if (!kept_in_memory) {
++                    out_infos->emplace_back(header->dir_hash_table_ofs, metadata_size, DataSourceType::Metadata, new RemoteFile(metadata_file));
++                }
+             }
+         }
+ 
 diff --git a/stratosphere/ams_mitm/source/fs_mitm/fsmitm_romfs.hpp b/stratosphere/ams_mitm/source/fs_mitm/fsmitm_romfs.hpp
 index e3ae73f..bd571b4 100644
 --- a/stratosphere/ams_mitm/source/fs_mitm/fsmitm_romfs.hpp

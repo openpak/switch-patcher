@@ -8,7 +8,8 @@ ams_mitm-1.12.3.kip
   tools/atmosphere-ssl-client-pki.patch (destination-gated ssl / ssl:s client-PKI fallback),
   and tools/atmosphere-dns-udp.patch (dns_mitm UDP protocol & '%' placeholder fix).
   Local modifications:
-  - allow SystemProgramId::Ssl in FsMitmService::ShouldMitmProgramId (tools/atmosphere-ssl.patch).
+  - allow SystemProgramId::Ssl and exclude openpak-fetchd (0x01FE000000000F00) in
+    FsMitmService::ShouldMitmProgramId (tools/atmosphere-ssl.patch).
   - add bsd_mitm (stratosphere/ams_mitm/source/bsd_mitm, tools/atmosphere-ip-redirect.patch): a
     bsd:u mitm for the programs listed in /atmosphere/config/openpak/ip_redirects.txt (written by
     openpak-fetchd from the signed ceiling's ip_redirects). For those programs only, Connect (tcp
@@ -38,8 +39,10 @@ ams_mitm-1.12.3.kip
   - add eShop NRO wake hook (stratosphere/ams_mitm/source/dns_mitm,
     tools/atmosphere-nro-wake.patch): recognizes <32hex>.nro-{probe,claim}.hac.<env>.savanna.srv.nintendo.net
     in GetRedirectedHostByName, writes the token to /atmosphere/openpak-fetchd/nro.{probe,claim},
-    and answers 0.0.0.0 so openpak-fetchd v3+ wakes immediately with zero idle network sessions.
-  - add in-memory qlaunch branding (stratosphere/ams_mitm/source/fs_mitm,
+    signals an inter-process os::SystemEvent exposed via sfdnsres command 65001
+    (AtmosphereGetOpenPakNroWakeEvent), and answers 0.0.0.0 so openpak-fetchd v0.2.2+ sleeps in the
+    kernel with zero idle SD polling and wakes immediately (<1 ms) with zero idle network sessions.
+  - add in-memory qlaunch branding & metadata caching (stratosphere/ams_mitm/source/fs_mitm,
     tools/atmosphere-qlaunch-brand.patch): when /atmosphere/config/openpak/qlaunch_brand.bin is
     present and valid (OPQB v4, CRC32), fs_mitm patches qlaunch (0100000000001000),
     BrowserDll (0100000000000803), and overlayDisp (010000000000100C) RomFS in RAM via
@@ -47,8 +50,10 @@ ams_mitm-1.12.3.kip
     RdtIcoHomeSplayFrame^s + RdtBtnSplay colors in lyt/ResidentMenu.szs, RdtSystemTitle_Shop /
     RdtSystemTitle_Lhub / RdtSystemTitle_Splay in message/*/qlaunch.msbt.szs, LionStartHome_Logo^o
     / LionStart_Logo^o + P_SideMenuLogo background in lyt/Lion.arc, and OvnVoicechat.bflyt +
-    OvlIcoVoicechatSmpB_64^t + overlayDisp.msbt.szs). Skips user
-    LooseSdFile overrides (NXThemes) and fails soft on any unexpected firmware layout.
+    OvlIcoVoicechatSmpB_64^t + overlayDisp.msbt.szs) and keeps those applets' RomFS metadata
+    tables (<= 256 KiB) in DataSourceType::Memory instead of reading romfs_metadata.bin from SD
+    on every HOME Menu / System Settings lookup. Skips user LooseSdFile overrides (NXThemes) and
+    fails soft on any unexpected firmware layout.
 
 loader-1.12.3.kip and fusee-1.12.3.bin (OpenPak store trust)
   Local modifications, both in tools/atmosphere-store-trust.patch:
@@ -69,7 +74,7 @@ loader-1.12.3.kip and fusee-1.12.3.bin (OpenPak store trust)
   is pinned so a rebuild should give the same fusee.bin and KIPs differing only in their 20-byte
   GNU build IDs (which hash the absolute build path in the debug information); a second build has
   not been compared yet.
-  sha256 ams_mitm-1.12.3.kip d43fdb91ce94b23408089e495da2c1fcd8c1926f318c3a70979ac58d8a9924d7
+  sha256 ams_mitm-1.12.3.kip d3f11dcf6eded7f974f815da9e3ed8e0cb087c517c448a6624aa5f5592efcb77
   sha256 loader-1.12.3.kip   8cc414a12eed7648be5986839577e6d0505ab3d6dbae90f3b2854b9738db8f46
   sha256 fusee-1.12.3.bin    35394457e43de851620645bb6982527c12cc4ff349169c5a628264e97b59bdd8
   fusee.bin is used with the MTC overlays already in the official package3 (unchanged since

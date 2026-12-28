@@ -3,6 +3,25 @@
 Generated from git history on 2026-09-15. `git log` stays the source
 of truth; this file is the readable summary.
 
+## v0.6.3 — 2026-12-27
+
+- **Fix HOME Menu load & System Settings slowdown after `v0.6.1` (`openpak/prds#790`):**
+  - Bundled `openpak-fetchd` `v0.2.2`: replaced the 1-second SD-card polling loop (which issued 3
+    `fs_mitm`/SDMMC1 ops/s at priority 44 on Core 3) with a zero-SD-IO inter-process kernel
+    `SystemEvent` wake from `dns_mitm` (`sfdnsres` command `65001`, falling back to 2 s `stat()`-only
+    polling on older `package3-openpak` builds) and lowered `main_thread_priority` from `44` to `58`.
+  - Updated `ams_mitm-1.12.3.kip`:
+    - `tools/atmosphere-nro-wake.patch`: added inter-process `os::SystemEvent` signaling on
+      `HandleOpenPakNroWake` and exposed `sfdnsres` command `65001` (`AtmosphereGetOpenPakNroWakeEvent`).
+    - `tools/atmosphere-ssl.patch`: excluded `openpak-fetchd` (`01FE000000000F00`) from `fs_mitm`
+      (`ShouldMitmProgramId`) so its SD operations bypass `fs_mitm`.
+    - `tools/atmosphere-qlaunch-brand.patch`: kept `qlaunch` (`0100000000001000`), `BrowserDll`
+      (`0100000000000803`), and `overlayDisp` (`010000000000100C`) RomFS metadata tables in RAM
+      (`DataSourceType::Memory`, up to 256 KiB) instead of reading `romfs_metadata.bin` from the SD
+      card on every HOME Menu / System Settings file lookup.
+  - Recognized `v0.6.2`'s `package3-openpak` hashes in `openpak_package_outdated()` so existing
+    consoles upgrade cleanly on re-apply.
+
 ## v0.6.2 — 2026-12-26
 
 - **Fix `dns_mitm` wildcard matching bug (`openpak/prds#781`):**

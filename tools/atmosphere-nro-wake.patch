@@ -1,10 +1,24 @@
+diff --git a/stratosphere/ams_mitm/source/dns_mitm/dnsmitm_host_redirection.cpp b/stratosphere/ams_mitm/source/dns_mitm/dnsmitm_host_redirection.cpp
+index c6adbe7..4fa3f89 100644
 --- a/stratosphere/ams_mitm/source/dns_mitm/dnsmitm_host_redirection.cpp
 +++ b/stratosphere/ams_mitm/source/dns_mitm/dnsmitm_host_redirection.cpp
-@@ -385,9 +385,57 @@
+@@ -377,9 +377,79 @@ namespace ams::mitm::socket::resolver {
          }
      }
  
-+        static bool HandleOpenPakNroWake(ams::socket::InAddrT *out, const char *hostname) {
++    namespace {
++
++        constinit util::TypedStorage<os::SystemEvent> g_nro_wake_event = {};
++        constinit bool g_nro_wake_event_initialized = false;
++
++        void EnsureNroWakeEventLocked() {
++            if (!g_nro_wake_event_initialized) {
++                util::ConstructAt(g_nro_wake_event, os::EventClearMode_AutoClear, true);
++                g_nro_wake_event_initialized = true;
++            }
++        }
++
++        bool HandleOpenPakNroWake(ams::socket::InAddrT *out, const char *hostname) {
 +            if (hostname == nullptr) {
 +                return false;
 +            }
@@ -44,9 +58,19 @@
 +                    fsFileClose(std::addressof(f));
 +                }
 +            }
++            EnsureNroWakeEventLocked();
++            util::GetReference(g_nro_wake_event).Signal();
 +            *out = { 0 };
 +            return true;
 +        }
++
++    }
++
++    os::NativeHandle GetOpenPakNroWakeEventHandle() {
++        std::scoped_lock lk(g_redirection_lock);
++        EnsureNroWakeEventLocked();
++        return util::GetReference(g_nro_wake_event).GetReadableHandle();
++    }
 +
      bool GetRedirectedHostByName(ams::socket::InAddrT *out, const char *hostname) {
          std::scoped_lock lk(g_redirection_lock);
@@ -58,3 +82,50 @@
          char expanded[0x200];
          const char *target = hostname;
          if (g_env_id[0] != '\x00' && std::strchr(hostname, '%') != nullptr) {
+diff --git a/stratosphere/ams_mitm/source/dns_mitm/dnsmitm_host_redirection.hpp b/stratosphere/ams_mitm/source/dns_mitm/dnsmitm_host_redirection.hpp
+index 51fb632..2b9698c 100644
+--- a/stratosphere/ams_mitm/source/dns_mitm/dnsmitm_host_redirection.hpp
++++ b/stratosphere/ams_mitm/source/dns_mitm/dnsmitm_host_redirection.hpp
+@@ -22,4 +22,6 @@ namespace ams::mitm::socket::resolver {
+ 
+     bool GetRedirectedHostByName(ams::socket::InAddrT *out, const char *hostname);
+ 
++    os::NativeHandle GetOpenPakNroWakeEventHandle();
++
+ }
+diff --git a/stratosphere/ams_mitm/source/dns_mitm/dnsmitm_resolver_impl.cpp b/stratosphere/ams_mitm/source/dns_mitm/dnsmitm_resolver_impl.cpp
+index 2e0c7bc..4f57a34 100644
+--- a/stratosphere/ams_mitm/source/dns_mitm/dnsmitm_resolver_impl.cpp
++++ b/stratosphere/ams_mitm/source/dns_mitm/dnsmitm_resolver_impl.cpp
+@@ -436,4 +436,9 @@ namespace ams::mitm::socket::resolver {
+         R_SUCCEED();
+     }
+ 
++    Result ResolverImpl::AtmosphereGetOpenPakNroWakeEvent(sf::OutCopyHandle out_event) {
++        out_event.SetValue(GetOpenPakNroWakeEventHandle(), false);
++        R_SUCCEED();
++    }
++
+ }
+diff --git a/stratosphere/ams_mitm/source/dns_mitm/dnsmitm_resolver_impl.hpp b/stratosphere/ams_mitm/source/dns_mitm/dnsmitm_resolver_impl.hpp
+index 91ae3b8..1394580 100644
+--- a/stratosphere/ams_mitm/source/dns_mitm/dnsmitm_resolver_impl.hpp
++++ b/stratosphere/ams_mitm/source/dns_mitm/dnsmitm_resolver_impl.hpp
+@@ -25,7 +25,8 @@
+     AMS_SF_METHOD_INFO(C, H,   100, Result, QueryAddrInfoRequestWithOptions, (const sf::ClientProcessId &client_pid, const sf::InAutoSelectBuffer &node, const sf::InAutoSelectBuffer &srv, const sf::InAutoSelectBuffer &serialized_hint, sf::Out<u32> out_query_id, u32 fd, u32 options_version, const sf::InAutoSelectBuffer &options, u32 num_options, sf::Out<s32> out_retval, sf::Out<s32> out_errno),                                 (client_pid, node, srv, serialized_hint, out_query_id, fd, options_version, options, num_options, out_retval, out_errno),                       hos::Version_23_0_0) \
+     AMS_SF_METHOD_INFO(C, H,   102, Result, FetchAddrInfoRequestWithOptions, (const sf::ClientProcessId &client_pid, u32 query_id, u32 version, const sf::OutAutoSelectBuffer &out_addrinfo, sf::Out<u32> out_size, sf::Out<s32> out_retval, sf::Out<s32> out_errno),                                                                                                                                                                        (client_pid, query_id, version, out_addrinfo, out_size, out_retval, out_errno),                                                                 hos::Version_23_0_0) \
+     AMS_SF_METHOD_INFO(C, H,   104, Result, CancelQuery,                     (const sf::ClientProcessId &client_pid, u32 query_id),                                                                                                                                                                                                                                                                                                          (client_pid, query_id),                                                                                                                         hos::Version_23_0_0) \
+-    AMS_SF_METHOD_INFO(C, H, 65000, Result, AtmosphereReloadHostsFile,       (),                                                                                                                                                                                                                                                                                                                                                             ())
++    AMS_SF_METHOD_INFO(C, H, 65000, Result, AtmosphereReloadHostsFile,       (),                                                                                                                                                                                                                                                                                                                                                             ()) \
++    AMS_SF_METHOD_INFO(C, H, 65001, Result, AtmosphereGetOpenPakNroWakeEvent,(sf::OutCopyHandle out_event),                                                                                                                                                                                                                                                                                                                                  (out_event))
+ 
+ AMS_SF_DEFINE_MITM_INTERFACE(ams::mitm::socket::resolver, IResolver, AMS_DNS_MITM_INTERFACE_INFO, 0x5935F91A)
+ 
+@@ -55,6 +56,7 @@ namespace ams::mitm::socket::resolver {
+             
+             /* Extension commands. */
+             Result AtmosphereReloadHostsFile();
++            Result AtmosphereGetOpenPakNroWakeEvent(sf::OutCopyHandle out_event);
+     };
+     static_assert(IsIResolver<ResolverImpl>);
+ 

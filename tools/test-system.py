@@ -46,8 +46,8 @@ if a.old_store_package3:
     OLD_STORE['206daf3ce38328c616163f9ffe7f3c351bcba65232432a1b84eb5265a1bcde9e']=(1,a.old_store_package3)
 # What the builder makes from the official 1.12.3 package (sha a5b37d0a…): ams_mitm alone, and
 # ams_mitm (with bsd_mitm) + Loader + fusee.
-PREVIOUS_SHA='230cc85078b681b094616983646f9d8a2041b0c7f25680baa01049c0adb8266f'
-STORE_SHA='f9e5455323614579f753512044661443ba1de6645f6f667676f80b7febf3edda'
+PREVIOUS_SHA='93e556e27ccbec290f552c5d2beb3fbdc5cc168ace3c9cd406498a80dcd56c37'
+STORE_SHA='5f3420207e54ec0e9f0bb9ccc522bd58bfcd76f1dc4740afe570719ab0e719f5'
 assert (repo/'romfs/mark.rgba').stat().st_size == 56*56*4, 'run tools/render-icon.sh'
 assert (repo/'romfs/qlaunch_brand.bin').stat().st_size == 49952, 'run tools/render-qlaunch-brand.py'
 with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
@@ -797,7 +797,7 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
         assert api.openpak_system_install(err,256),err.value
         assert alternate.read_bytes()==store and not Path(str(alternate)+'.openpak-previous').exists()
         # Anything else at package3-openpak is somebody's: kept, and setup stops.
-        for foreign in [previous[:0x200000]+b'\x00'+previous[0x200001:],store[:-1]+b'\x01',b'not a package']:
+        for foreign in [previous[:0x200000]+bytes([previous[0x200000]^0xff])+previous[0x200001:],store[:-1]+bytes([store[-1]^1]),b'not a package']:
             alternate.write_bytes(foreign)
             assert not api.openpak_system_install(err,256)
             assert err.value==b'OpenPak boot package changed; existing file preserved',err.value

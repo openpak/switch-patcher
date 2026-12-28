@@ -168,9 +168,26 @@ std::string mmcTargetName(openpak_mmc_target t) {
         case OPENPAK_MMC_EMUMMC: return "emuMMC Only";
         case OPENPAK_MMC_SYSMMC: return "sysMMC Only";
         case OPENPAK_MMC_BOTH:
-        default:                 return "Both";
+        default:                 return "Both (emuMMC + sysMMC)";
     }
 }
+
+std::string bootModeName(openpak_boot_mode m) {
+    switch (m) {
+        case OPENPAK_BOOT_AUTOBOOT:     return "Add to Launch menu & start automatically";
+        case OPENPAK_BOOT_MORE_CONFIGS: return "More configs only (Launch menu untouched)";
+        case OPENPAK_BOOT_LAUNCH_ONLY:
+        default:                        return "Add to Launch menu only";
+    }
+}
+
+struct AboutCardInfo {
+    std::string heading;
+    std::string doesText;
+    std::string doesntText;
+    std::string noteLabel;
+    std::string noteText;
+};
 
 std::string stockStateLabel(openpak_stock_state st, const std::string& ver) {
     switch (st) {
@@ -246,6 +263,56 @@ brls::DetailCell* makeInfoRow(const std::string& label, const std::string& value
     cell->setDetailText(value);
     cell->setFocusable(true);
     return cell;
+}
+
+brls::DetailCell* makeStaticInfoRow(const std::string& label, const std::string& value) {
+    auto* cell = new brls::DetailCell();
+    cell->setText(label);
+    cell->setDetailText(value);
+    cell->setFocusable(false);
+    return cell;
+}
+
+brls::Box* buildAboutCard(const AboutCardInfo& info) {
+    auto* card = new brls::Box(brls::Axis::COLUMN);
+    card->setPadding(14, 18, 14, 18);
+    card->setMarginTop(18);
+    card->setCornerRadius(8);
+    card->setBackgroundColor(brls::Application::getTheme()["brls/sidebar/background"]);
+
+    auto* head = new brls::Label();
+    head->setText(info.heading);
+    head->setFontSize(16);
+    head->setTextColor(brls::Application::getTheme()["brls/accent"]);
+    head->setMarginBottom(8);
+    card->addView(head);
+
+    auto addFact = [card](const std::string& k, const std::string& v, bool last) {
+        auto* row = new brls::Box(brls::Axis::ROW);
+        row->setAlignItems(brls::AlignItems::FLEX_START);
+        if (!last) row->setMarginBottom(6);
+
+        auto* kl = new brls::Label();
+        kl->setText(k);
+        kl->setFontSize(16);
+        kl->setWidth(175);
+        kl->setMarginRight(12);
+        row->addView(kl);
+
+        auto* vl = new brls::Label();
+        vl->setText(v);
+        vl->setFontSize(16);
+        vl->setTextColor(subtitleColor());
+        vl->setGrow(1.0f);
+        row->addView(vl);
+
+        card->addView(row);
+    };
+
+    addFact("What it does", info.doesText, false);
+    addFact("What it doesn't", info.doesntText, false);
+    addFact(info.noteLabel, info.noteText, true);
+    return card;
 }
 
 void openGuideModal(const GuideEntry& guide) {
@@ -373,6 +440,8 @@ struct PatcherState {
     std::string firmware;
     int running_emummc = -1;
     bool emummc_configured = false;
+    int hekate_autoboot = -1;
+    int saved_boot_mode = -1;
     int pkg_outdated = 0;
     openpak_stock_state stock_state = OPENPAK_STOCK_OK;
     std::string stock_version;
@@ -382,6 +451,7 @@ struct PatcherState {
 
     std::string ip = OPENPAK_SERVER;
     std::string net_note;
+    std::string boot_note;
     std::string loader_note;
     std::string album_note;
     bool album_ok = false;
@@ -477,6 +547,8 @@ struct PatcherState {
         firmware = fw;
         running_emummc = openpak_running_emummc();
         emummc_configured = openpak_emummc_configured();
+        hekate_autoboot = openpak_hekate_autoboot_status();
+        saved_boot_mode = openpak_saved_boot_mode();
         pkg_outdated = enabled ? openpak_package_outdated() : 0;
         refreshStockPackage();
         openpak_custom_home_detect(&home_info);
@@ -604,6 +676,7 @@ public:
         int emu = -1;
         openpak_stock_state stock_st = OPENPAK_STOCK_OK;
         openpak_home_info home_inf{};
+        int saved_bm = -1, hek_ab = -1;
         {
             std::lock_guard<std::mutex> lk(m_state->mu);
             fw = m_state->firmware;
@@ -612,6 +685,8 @@ public:
             stock_st = m_state->stock_state;
             stock_ver = m_state->stock_version;
             home_inf = m_state->home_info;
+            saved_bm = m_state->saved_boot_mode;
+            hek_ab = m_state->hekate_autoboot;
         }
         const openpak_policy* pol = openpak_active_policy();
         long long ceil_ver = openpak_ceiling_current()->version;
@@ -621,6 +696,11 @@ public:
         content->addView(makeInfoRow("Stock Atmosphère", stockStateLabel(stock_st, stock_ver)));
         content->addView(makeInfoRow("HOME Menu", customHomeLabel(home_inf)));
         content->addView(makeInfoRow("Boot Environment", emu == 1 ? "emuMMC" : emu == 0 ? "sysMMC" : "Unknown"));
+        std::string hekInfo = (saved_bm >= 0) ? bootModeName(static_cast<openpak_boot_mode>(saved_bm))
+                            : (hek_ab == 1) ? "Auto Boot enabled"
+                            : (hek_ab == 0) ? "Launch menu (no Auto Boot)"
+                            : "More configs only";
+        content->addView(makeInfoRow("Hekate Startup", hekInfo));
         content->addView(makeInfoRow("System Language", activeGuideLang()));
 
         char rules_buf[160];
@@ -847,13 +927,24 @@ public:
             } else {
                 m_mmcTarget = OPENPAK_MMC_BOTH;
             }
+            // Smart default for Hekate startup: preserve last choice, else match existing Auto Boot.
+            if (m_state->saved_boot_mode >= 0 && m_state->saved_boot_mode <= OPENPAK_BOOT_MORE_CONFIGS) {
+                m_bootMode = static_cast<openpak_boot_mode>(m_state->saved_boot_mode);
+            } else if (m_state->hekate_autoboot == 1) {
+                m_bootMode = OPENPAK_BOOT_AUTOBOOT;
+            } else if (m_state->hekate_autoboot == 0) {
+                m_bootMode = OPENPAK_BOOT_LAUNCH_ONLY;
+            } else {
+                m_bootMode = OPENPAK_BOOT_MORE_CONFIGS;
+            }
+            m_optFetchd = !m_state->enabled || fileExists("/atmosphere/openpak-fetchd.auto");
         }
 
         auto* scroll = new brls::ScrollingFrame();
         scroll->setGrow(1.0f);
 
         auto* content = new brls::Box(brls::Axis::COLUMN);
-        content->setPadding(36, 92, 32, 92);
+        content->setPadding(30, 88, 28, 88);
 
         m_alertBox = new brls::Box(brls::Axis::COLUMN);
         content->addView(m_alertBox);
@@ -864,23 +955,20 @@ public:
 
         m_stepHeader = new brls::Label();
         m_stepHeader->setFontSize(28);
-        m_stepHeader->setMarginBottom(18);
+        m_stepHeader->setMarginBottom(10);
         content->addView(m_stepHeader);
 
         m_summary = new brls::Label();
-        m_summary->setFontSize(18);
-        m_summary->setMarginBottom(22);
+        m_summary->setFontSize(17);
+        m_summary->setTextColor(subtitleColor());
+        m_summary->setMarginBottom(18);
         content->addView(m_summary);
 
         m_stepBody = new brls::Box(brls::Axis::COLUMN);
         content->addView(m_stepBody);
 
-        m_description = new brls::Label();
-        m_description->setFontSize(18);
-        m_description->setTextColor(subtitleColor());
-        m_description->setMarginTop(24);
-        m_description->setMarginLeft(16);
-        content->addView(m_description);
+        m_aboutHost = new brls::Box(brls::Axis::COLUMN);
+        content->addView(m_aboutHost);
 
         scroll->setContentView(content);
         this->addView(scroll);
@@ -908,8 +996,23 @@ public:
                 renderStep(true);
                 return true;
             }
-            if (m_step == STEP_EXTRAS_REVIEW) {
-                m_step = m_wantOpenPak ? STEP_MMC : STEP_NETWORK;
+            if (m_step == STEP_HEKATE) {
+                m_step = STEP_MMC;
+                renderStep(true);
+                return true;
+            }
+            if (m_step == STEP_ALBUM) {
+                m_step = STEP_HEKATE;
+                renderStep(true);
+                return true;
+            }
+            if (m_step == STEP_UPDATES) {
+                m_step = STEP_ALBUM;
+                renderStep(true);
+                return true;
+            }
+            if (m_step == STEP_REVIEW) {
+                m_step = m_wantOpenPak ? STEP_UPDATES : STEP_NETWORK;
                 renderStep(true);
                 return true;
             }
@@ -934,11 +1037,14 @@ private:
         STEP_NETWORK = 0,
         STEP_EXPERIENCE = 1,
         STEP_MMC = 2,
-        STEP_EXTRAS_REVIEW = 3,
-        STEP_ATMOSPHERE_CHECK = 4,
-        STEP_CUSTOM_HOME_WARN = 5,
-        STEP_APPLYING = 6,
-        STEP_DONE = 7,
+        STEP_HEKATE = 3,
+        STEP_ALBUM = 4,
+        STEP_UPDATES = 5,
+        STEP_REVIEW = 6,
+        STEP_ATMOSPHERE_CHECK = 7,
+        STEP_CUSTOM_HOME_WARN = 8,
+        STEP_APPLYING = 9,
+        STEP_DONE = 10,
     };
 
     std::shared_ptr<PatcherState> m_state;
@@ -952,6 +1058,7 @@ private:
     HocPreview m_hocPreview{};
     bool m_hasHocPreview = false;
     openpak_mmc_target m_mmcTarget = OPENPAK_MMC_EMUMMC;
+    openpak_boot_mode m_bootMode = OPENPAK_BOOT_LAUNCH_ONLY;
     bool m_optAlbum = true;
     bool m_optFetchd = true;
 
@@ -960,7 +1067,7 @@ private:
     std::string m_lastError;
 
     brls::Label* m_summary = nullptr;
-    brls::Label* m_description = nullptr;
+    brls::Box* m_aboutHost = nullptr;
     brls::Box* m_alertBox = nullptr;
     brls::ScrollingFrame* m_scroll = nullptr;
     brls::Box* m_statusPage = nullptr;
@@ -969,12 +1076,26 @@ private:
     brls::Box* m_stepBody = nullptr;
     brls::View* m_selectedOption = nullptr;
 
+    void setAboutCard(const AboutCardInfo& info) {
+        if (!m_aboutHost) return;
+        m_aboutHost->clearViews(true);
+        m_aboutHost->addView(buildAboutCard(info));
+        m_aboutHost->setVisibility(brls::Visibility::VISIBLE);
+    }
+
+    void clearAboutCard() {
+        if (!m_aboutHost) return;
+        m_aboutHost->clearViews(true);
+        m_aboutHost->setVisibility(brls::Visibility::GONE);
+    }
+
     brls::View* addOptionRow(
         const std::string& heading,
         const std::string& detail,
-        const std::string& desc,
+        const AboutCardInfo& about,
         bool selected,
-        std::function<void()> onClick) {
+        std::function<void()> onClick,
+        const std::string& actionHint = "Next") {
         auto* cell = new brls::RadioCell();
         cell->title->setText(heading);
         if (!detail.empty()) {
@@ -985,18 +1106,20 @@ private:
             value->setTextColor(subtitleColor());
             cell->addView(value, 1);
         }
-        cell->getFocusEvent()->subscribe([this, desc](brls::View*) {
-            m_description->setText(desc);
+        cell->getFocusEvent()->subscribe([this, about](brls::View*) {
+            setAboutCard(about);
         });
         cell->setSelected(selected);
         cell->registerClickAction([cb = std::move(onClick)](brls::View*) {
             cb();
             return true;
         });
-        cell->updateActionHint(brls::BUTTON_A, "Next");
+        cell->updateActionHint(brls::BUTTON_A, actionHint);
         m_stepBody->addView(cell);
-        if (selected) m_selectedOption = cell;
-
+        if (selected) {
+            m_selectedOption = cell;
+            setAboutCard(about);
+        }
         return cell;
     }
 
@@ -1225,9 +1348,9 @@ private:
     }
 
     void renderStep(bool refocus) {
-        const bool numbered = m_step <= STEP_EXTRAS_REVIEW &&
-                              (m_step != STEP_EXTRAS_REVIEW || m_wantOpenPak);
-        m_progress->setText(numbered ? std::to_string(m_step + 1) + "/4" : "");
+        const bool numbered = m_step <= STEP_REVIEW &&
+                              (m_step != STEP_REVIEW || m_wantOpenPak);
+        m_progress->setText(numbered ? std::to_string(m_step + 1) + "/7" : "");
 
         if (m_step == STEP_APPLYING || m_step == STEP_DONE) {
             showStatusPage();
@@ -1236,9 +1359,10 @@ private:
         m_scroll->setVisibility(brls::Visibility::VISIBLE);
         m_selectedOption = nullptr;
         safeClearBox(m_stepBody, this);
+        clearAboutCard();
 
         bool enabled = false, hoc = false, fw_ok = false, assets = false, emu_cfg = false;
-        int run_emu = -1;
+        int run_emu = -1, hek_ab = -1, saved_bm = -1;
         openpak_stock_state stock_st = OPENPAK_STOCK_OK;
         openpak_home_info home_inf{};
         std::string fw, stock_ver;
@@ -1250,6 +1374,8 @@ private:
             assets = m_state->assets_ready;
             emu_cfg = m_state->emummc_configured;
             run_emu = m_state->running_emummc;
+            hek_ab = m_state->hekate_autoboot;
+            saved_bm = m_state->saved_boot_mode;
             fw = m_state->firmware;
             stock_st = m_state->stock_state;
             stock_ver = m_state->stock_version;
@@ -1257,34 +1383,36 @@ private:
         }
 
         brls::View* firstFocus = nullptr;
-        m_description->setText("");
-        m_description->setVisibility(m_step == STEP_EXTRAS_REVIEW ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
-        m_summary->setVisibility(m_step >= STEP_MMC ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+        m_summary->setVisibility(brls::Visibility::VISIBLE);
 
         if (m_step == STEP_NETWORK) {
             m_stepHeader->setText("Choose a network");
+            m_summary->setText("Connect your Switch to OpenPak, or remove OpenPak and go back to Nintendo.");
 
             std::string openpakDetail = enabled ? "Current" : "Recommended";
-            std::string openpakDesc = "Play online and use OpenPak services.";
+            std::string openpakDoes = "Sets up your Switch to connect to OpenPak for online play, OpenPak eShop, Community, and Rewards.";
             if (stock_st == OPENPAK_STOCK_CUSTOM) {
                 openpakDetail = "Custom Atmosphère";
-                openpakDesc = "Custom Atmosphère detected. Official Atmosphère 1.12.3 is required before enabling OpenPak.";
+                openpakDoes = "Custom Atmosphère was detected on your SD card. Next screen shows how to switch safely to official Atmosphère 1.12.3.";
             } else if (stock_st == OPENPAK_STOCK_OUTDATED) {
                 openpakDetail = "Update needed";
-                openpakDesc = "Older Atmosphère detected on SD. Update to official Atmosphère 1.12.3 before enabling OpenPak.";
+                openpakDoes = "An older Atmosphère version was detected. Next screen shows how to update to official Atmosphère 1.12.3.";
             } else if (stock_st == OPENPAK_STOCK_MISSING || stock_st == OPENPAK_STOCK_WRONG_SIZE) {
                 openpakDetail = "Atmosphère required";
-                openpakDesc = "Official Atmosphère 1.12.3 is required in /atmosphere/package3 before enabling OpenPak.";
+                openpakDoes = "Official Atmosphère 1.12.3 is needed first. Next screen shows how to set it up from a PC.";
             } else if (home_inf.kind != OPENPAK_HOME_STOCK) {
-                openpakDesc = std::string("Play online and use OpenPak services. (") +
-                              (home_inf.name[0] ? home_inf.name : "Custom HOME") +
-                              " detected — some HOME branding will be skipped.)";
+                std::string homeName = home_inf.name[0] ? std::string(home_inf.name) : std::string("a custom HOME setup");
+                openpakDoes = "Connects your Switch to OpenPak while keeping " + homeName + " untouched.";
             }
 
             firstFocus = addOptionRow(
                 "OpenPak",
                 openpakDetail,
-                openpakDesc,
+                { "ABOUT: OPENPAK",
+                  openpakDoes,
+                  "Never touches your saved games, installed titles, or your original Switch system files.",
+                  "Reversible",
+                  "You can switch back to Nintendo anytime from this screen — everything is cleanly undone." },
                 m_wantOpenPak,
                 [this, stock_st, home_kind = home_inf.kind]() {
                     m_wantOpenPak = true;
@@ -1300,169 +1428,133 @@ private:
 
             addOptionRow(
                 "Nintendo",
-                !enabled ? "Current" : "",
-                "Remove OpenPak and reconnect to Nintendo.",
+                !enabled ? "Current" : "Remove OpenPak",
+                { "ABOUT: NINTENDO",
+                  "Removes OpenPak and puts your Switch back to connecting to Nintendo normally.",
+                  "Never deletes your games, saves, homebrew apps, or any of your own Hekate menu buttons.",
+                  "Always available",
+                  "Works on any Switch system version, even if you already updated your console." },
                 !m_wantOpenPak,
                 [this]() {
                     m_wantOpenPak = false;
                     m_wantHoc = false;
-                    m_step = STEP_EXTRAS_REVIEW;
+                    m_step = STEP_REVIEW;
                     renderStep(true);
                 });
         } else if (m_step == STEP_ATMOSPHERE_CHECK) {
             if (stock_st == OPENPAK_STOCK_CUSTOM) {
                 m_stepHeader->setText("Custom Atmosphère detected");
                 m_summary->setText(
-                    "OpenPak found a custom or modified /atmosphere/package3 on your SD card. "
-                    "OpenPak requires official Atmosphère 1.12.3 (5a18bc2f0) and will not overwrite "
-                    "custom CFW files on the console to avoid boot issues.");
+                    "OpenPak found a custom Atmosphère install on your SD card. Official Atmosphère 1.12.3 "
+                    "is required, and Switch Patcher will not overwrite custom files on the console.");
             } else if (stock_st == OPENPAK_STOCK_OUTDATED) {
                 m_stepHeader->setText("Outdated Atmosphère detected");
                 m_summary->setText(
                     "Your SD card has Atmosphère " +
                     (stock_ver.empty() ? std::string("an older version") : stock_ver) +
-                    " in /atmosphere/package3. Update to official Atmosphère 1.12.3 (5a18bc2f0) "
-                    "from a PC before enabling OpenPak.");
+                    ". Update to official Atmosphère 1.12.3 from a PC before enabling OpenPak.");
             } else if (stock_st == OPENPAK_STOCK_WRONG_SIZE) {
-                m_stepHeader->setText("Unsupported Atmosphère package");
+                m_stepHeader->setText("Unsupported Atmosphère install");
                 m_summary->setText(
-                    "/atmosphere/package3 does not match the expected size. Restore official "
-                    "Atmosphère 1.12.3 (5a18bc2f0) from a PC before enabling OpenPak.");
+                    "The Atmosphère file on your SD card doesn't match official Atmosphère 1.12.3. "
+                    "Restore it from a PC before enabling OpenPak.");
             } else {
                 m_stepHeader->setText("Official Atmosphère missing");
                 m_summary->setText(
-                    "/atmosphere/package3 was not found on your SD card. Install official "
-                    "Atmosphère 1.12.3 (5a18bc2f0) from a PC before enabling OpenPak.");
+                    "Official Atmosphère 1.12.3 was not found on your SD card. "
+                    "Install it from a PC before enabling OpenPak.");
             }
 
-            m_stepBody->addView(makeInfoRow("Detected on SD", stockStateLabel(stock_st, stock_ver)));
-            m_stepBody->addView(makeInfoRow("Required", "Official Atmosphère 1.12.3 (5a18bc2f0)"));
-            m_stepBody->addView(makeInfoRow("Recommended fix", "OpenPak SD Tool on PC (backs up SD first)"));
+            m_stepBody->addView(makeStaticInfoRow("Detected on SD", stockStateLabel(stock_st, stock_ver)));
+            m_stepBody->addView(makeStaticInfoRow("Required", "Official Atmosphère 1.12.3"));
+            m_stepBody->addView(makeStaticInfoRow("Recommended fix", "OpenPak SD Tool on PC (backs up SD first)"));
 
-            auto* actions = new brls::Box(brls::Axis::ROW);
-            actions->setMarginTop(24);
-            actions->setAlignItems(brls::AlignItems::CENTER);
-
-            const std::string pcDesc = "View step-by-step instructions to back up your SD card and install official Atmosphère with OpenPak SD Tool on PC.";
-            auto* pcBtn = new brls::Button();
-            pcBtn->setStyle(&brls::BUTTONSTYLE_PRIMARY);
-            pcBtn->setText("PC Fix Steps");
-            pcBtn->setMarginRight(12);
-            pcBtn->getFocusEvent()->subscribe([this, pcDesc](brls::View*) {
-                m_description->setText(pcDesc);
-            });
-            pcBtn->registerClickAction([stock_st, stock_ver](brls::View*) {
-                showSdToolFixDialog(stock_st, stock_ver);
-                return true;
-            });
-            actions->addView(pcBtn);
-            firstFocus = pcBtn;
-            m_description->setText(pcDesc);
+            firstFocus = addOptionRow(
+                "View PC Fix Steps",
+                "Recommended",
+                { "ABOUT: PC FIX STEPS",
+                  "Shows step-by-step instructions to back up your SD card and install official Atmosphère with OpenPak SD Tool.",
+                  "Does not write or modify anything on your Switch right now.",
+                  "Safe update",
+                  "Updating from a PC keeps your SD card backed up and avoids boot issues." },
+                true,
+                [stock_st, stock_ver]() {
+                    showSdToolFixDialog(stock_st, stock_ver);
+                },
+                "Open");
 
             if (const auto* guide = findGuideBySlug("03-fix-unknown-package3")) {
-                auto* videoBtn = new brls::Button();
-                videoBtn->setStyle(&brls::BUTTONSTYLE_DEFAULT);
-                videoBtn->setText("Watch Fix Video");
-                videoBtn->setMarginRight(12);
-                videoBtn->getFocusEvent()->subscribe([this](brls::View*) {
-                    m_description->setText("Watch the guided walkthrough for restoring official Atmosphère 1.12.3.");
-                });
-                videoBtn->registerClickAction([guide](brls::View*) {
-                    openGuideModal(*guide);
-                    return true;
-                });
-                actions->addView(videoBtn);
+                addOptionRow(
+                    "Watch Fix Video",
+                    "Guided walkthrough",
+                    { "ABOUT: FIX VIDEO",
+                      "Plays a short walkthrough showing how to restore official Atmosphère 1.12.3.",
+                      "Does not change any files on your Switch.",
+                      "Need help?",
+                      "You can also ask in OpenPak Community if you get stuck." },
+                    false,
+                    [guide]() {
+                        openGuideModal(*guide);
+                    },
+                    "Play");
             }
 
-            auto* secondaryBtn = new brls::Button();
-            secondaryBtn->setStyle(&brls::BUTTONSTYLE_BORDERED);
             if (enabled) {
-                secondaryBtn->setText("Switch to Nintendo");
-                secondaryBtn->getFocusEvent()->subscribe([this](brls::View*) {
-                    m_description->setText("Remove OpenPak and reconnect to Nintendo's servers.");
-                });
-                secondaryBtn->registerClickAction([this](brls::View*) {
-                    m_wantOpenPak = false;
-                    m_wantHoc = false;
-                    m_step = STEP_EXTRAS_REVIEW;
-                    renderStep(true);
-                    return true;
-                });
-            } else {
-                secondaryBtn->setText(openpak_tr(STR_HINT_BACK));
-                secondaryBtn->getFocusEvent()->subscribe([this](brls::View*) {
-                    m_description->setText("Return to network selection.");
-                });
-                secondaryBtn->registerClickAction([this](brls::View*) {
-                    m_step = STEP_NETWORK;
-                    renderStep(true);
-                    return true;
-                });
+                addOptionRow(
+                    "Switch back to Nintendo",
+                    "Remove OpenPak",
+                    { "ABOUT: SWITCH TO NINTENDO",
+                      "Removes OpenPak and puts your Switch back to connecting to Nintendo normally.",
+                      "Never deletes your games, saves, or custom Hekate buttons.",
+                      "Always allowed",
+                      "You can remove OpenPak even without updating Atmosphère first." },
+                    false,
+                    [this]() {
+                        m_wantOpenPak = false;
+                        m_wantHoc = false;
+                        m_step = STEP_REVIEW;
+                        renderStep(true);
+                    },
+                    "Next");
             }
-            actions->addView(secondaryBtn);
-
-            m_stepBody->addView(actions);
         } else if (m_step == STEP_CUSTOM_HOME_WARN) {
             std::string homeName = home_inf.name[0] ? std::string(home_inf.name) : std::string("Custom HOME");
             m_stepHeader->setText(homeName + " detected");
             if (home_inf.kind == OPENPAK_HOME_REPLACEMENT) {
                 m_summary->setText(
-                    "OpenPak will keep " + homeName + " untouched, but some built-in HOME features "
-                    "will not appear while a custom HOME menu replaces the stock HOME menu. "
-                    "Online play and OpenPak services will still work.");
+                    "OpenPak will keep " + homeName + " untouched. Some built-in HOME icons won't appear "
+                    "while a custom HOME menu is active, but online play and all OpenPak services still work.");
             } else {
                 m_summary->setText(
-                    "OpenPak will preserve your custom theme files, so OpenPak visual branding will "
-                    "be skipped where your theme overrides the same files. Online play, OpenPak eShop, "
-                    "and OpenPak Community will still work.");
+                    "OpenPak will preserve your custom theme files, skipping visual changes where your theme "
+                    "customizes the same area. Online play, OpenPak eShop, and Community still work.");
             }
 
-            m_stepBody->addView(makeInfoRow("Detected on SD", customHomeLabel(home_inf)));
-            m_stepBody->addView(makeInfoRow("Missing features", customHomeMissingFeatures(home_inf)));
-            m_stepBody->addView(makeInfoRow("Still works", "Online play, OpenPak eShop, Community, Cloud Saves & News"));
-
-            auto* actions = new brls::Box(brls::Axis::ROW);
-            actions->setMarginTop(24);
-            actions->setAlignItems(brls::AlignItems::CENTER);
-
-            const std::string contDesc = "Continue OpenPak setup while keeping your custom HOME menu or theme untouched.";
-            auto* continueBtn = new brls::Button();
-            continueBtn->setStyle(&brls::BUTTONSTYLE_PRIMARY);
-            continueBtn->setText("Continue setup");
-            continueBtn->setMarginRight(12);
-            continueBtn->getFocusEvent()->subscribe([this, contDesc](brls::View*) {
-                m_description->setText(contDesc);
-            });
-            continueBtn->registerClickAction([this](brls::View*) {
+            auto* cardBox = new brls::Box(brls::Axis::COLUMN);
+            cardBox->setFocusable(true);
+            cardBox->setHideHighlight(true);
+            cardBox->addView(makeStaticInfoRow("Detected on SD", customHomeLabel(home_inf)));
+            cardBox->addView(makeStaticInfoRow("Skipped visuals", customHomeMissingFeatures(home_inf)));
+            cardBox->addView(makeStaticInfoRow("Still works", "Online play, OpenPak eShop, Community, Cloud Saves & News"));
+            cardBox->registerAction("Continue setup", brls::BUTTON_A, [this](brls::View*) {
                 m_step = STEP_EXPERIENCE;
                 renderStep(true);
                 return true;
             });
-            actions->addView(continueBtn);
-            firstFocus = continueBtn;
-            m_description->setText(contDesc);
-
-            auto* backBtn = new brls::Button();
-            backBtn->setStyle(&brls::BUTTONSTYLE_BORDERED);
-            backBtn->setText(openpak_tr(STR_HINT_BACK));
-            backBtn->getFocusEvent()->subscribe([this](brls::View*) {
-                m_description->setText("Return to network selection.");
-            });
-            backBtn->registerClickAction([this](brls::View*) {
-                m_step = STEP_NETWORK;
-                renderStep(true);
-                return true;
-            });
-            actions->addView(backBtn);
-
-            m_stepBody->addView(actions);
+            m_stepBody->addView(cardBox);
+            firstFocus = cardBox;
         } else if (m_step == STEP_EXPERIENCE) {
-            m_stepHeader->setText("Choose your OpenPak setup");
+            m_stepHeader->setText("Choose console speed mode");
+            m_summary->setText("Standard keeps normal Switch speeds. Horizon-OC adds optional overclocking support.");
 
             firstFocus = addOptionRow(
                 "Standard",
                 (enabled && !hoc) ? "Current" : "Recommended",
-                "Use standard clock speeds.",
+                { "ABOUT: STANDARD",
+                  "Runs your Switch at normal, official speeds with no extra tuning tools.",
+                  "Never changes your Switch speeds or touches any overclocking setup you already use.",
+                  "Best for",
+                  "Most players — best stability and battery life." },
                 !m_wantHoc,
                 [this]() {
                     m_wantHoc = false;
@@ -1472,9 +1564,13 @@ private:
                 });
 
             addOptionRow(
-                "Horizon-OC",
+                "OpenPak + Horizon-OC",
                 (enabled && hoc) ? "Current · Experimental" : "Experimental",
-                "Enable overclocking and memory tuning.",
+                { "ABOUT: OPENPAK + HORIZON-OC",
+                  "Adds optional Horizon-OC support so you can boost game performance with your own tuning settings.",
+                  "Never erases your existing Horizon-OC profiles and backs up previous files automatically.",
+                  "Caution",
+                  "High overclock settings can cause crashes — keep a backup of your SD card before trying it." },
                 m_wantHoc,
                 [this]() {
                     auto proceedHoc = [this]() {
@@ -1498,100 +1594,243 @@ private:
                         proceedHoc();
                     }
                 });
-
         } else if (m_step == STEP_MMC) {
-            std::string det = "Running on ";
+            std::string det = "Currently running on ";
             det += (run_emu == 1) ? "emuMMC" : (run_emu == 0) ? "sysMMC" : "Unknown";
-            det += emu_cfg ? "  ·  emuMMC configured" : "  ·  emuMMC not configured";
+            det += emu_cfg ? "  ·  emuMMC found on your SD card." : "  ·  no emuMMC found on SD card.";
 
-            m_stepHeader->setText("Where to use OpenPak");
+            m_stepHeader->setText("Where should OpenPak be active?");
             m_summary->setText(det);
 
             firstFocus = addOptionRow(
                 "emuMMC Only",
                 (run_emu == 1 || emu_cfg) ? "Recommended" : "",
-                "Use OpenPak on the SD card system.",
+                { "ABOUT: EMUMMC ONLY",
+                  "Turns on OpenPak only on your SD card system (emuMMC).",
+                  "Leaves your internal Switch system completely untouched for normal Nintendo play.",
+                  "Best for",
+                  "Anyone using emuMMC who wants OpenPak kept separate from Nintendo." },
                 m_mmcTarget == OPENPAK_MMC_EMUMMC,
                 [this]() {
                     m_mmcTarget = OPENPAK_MMC_EMUMMC;
-                    m_step = STEP_EXTRAS_REVIEW;
+                    m_step = STEP_HEKATE;
                     renderStep(true);
                 });
 
             addOptionRow(
                 "sysMMC Only",
-                (run_emu == 0 && !emu_cfg) ? "Detected" : "",
-                "Use OpenPak on the internal system.",
+                (run_emu == 0 && !emu_cfg) ? "Recommended" : "",
+                { "ABOUT: SYSMMC ONLY",
+                  "Turns on OpenPak on your internal Switch system (sysMMC).",
+                  "Doesn't change any SD card emuMMC setup.",
+                  "Best for",
+                  "Consoles that don't use emuMMC." },
                 m_mmcTarget == OPENPAK_MMC_SYSMMC,
                 [this]() {
                     m_mmcTarget = OPENPAK_MMC_SYSMMC;
-                    m_step = STEP_EXTRAS_REVIEW;
+                    m_step = STEP_HEKATE;
                     renderStep(true);
                 });
 
             addOptionRow(
-                "Both",
+                "Both (emuMMC + sysMMC)",
                 "",
-                "Use OpenPak on both systems.",
+                { "ABOUT: BOTH SYSTEMS",
+                  "Turns on OpenPak on both your SD card system and your internal Switch system.",
+                  "Never affects starting your Switch normally into regular Nintendo mode.",
+                  "Good to know",
+                  "Pick this only if you want OpenPak active on both sides." },
                 m_mmcTarget == OPENPAK_MMC_BOTH,
                 [this]() {
                     m_mmcTarget = OPENPAK_MMC_BOTH;
-                    m_step = STEP_EXTRAS_REVIEW;
+                    m_step = STEP_HEKATE;
+                    renderStep(true);
+                });
+        } else if (m_step == STEP_HEKATE) {
+            m_stepHeader->setText("How should Hekate start OpenPak?");
+            if (hek_ab == 1) {
+                m_summary->setText("Hekate Auto Boot is currently on. Setting OpenPak as the default keeps your Switch starting automatically.");
+            } else if (hek_ab == 0) {
+                m_summary->setText("Hekate Auto Boot is currently off. Adding OpenPak to your Launch menu keeps your startup menu the same.");
+            } else {
+                m_summary->setText("No Hekate Launch menu was found on your SD card. More configs is ready to use without creating extra files.");
+            }
+
+            auto badgeFor = [saved_bm, hek_ab](openpak_boot_mode mode, const char* fallback) -> std::string {
+                if (saved_bm == static_cast<int>(mode)) return "Current";
+                if (saved_bm < 0) {
+                    if (mode == OPENPAK_BOOT_AUTOBOOT && hek_ab == 1) return "Recommended";
+                    if (mode == OPENPAK_BOOT_LAUNCH_ONLY && hek_ab == 0) return "Recommended";
+                    if (mode == OPENPAK_BOOT_MORE_CONFIGS && hek_ab < 0) return "Recommended";
+                }
+                return fallback;
+            };
+
+            firstFocus = addOptionRow(
+                "Add to Launch menu & start automatically",
+                badgeFor(OPENPAK_BOOT_AUTOBOOT, hek_ab < 0 ? "Creates menu + Auto Boot" : "Auto Boot"),
+                { "ABOUT: ADD TO LAUNCH MENU & START AUTOMATICALLY",
+                  "Adds a new OpenPak button to Hekate's Launch menu and sets Hekate to start OpenPak automatically on power-on.",
+                  "Never edits or removes any of your existing Hekate buttons — works with any setup or pack.",
+                  "How you start",
+                  "Just turn on your Switch to boot straight into OpenPak. Hold Volume Down to open Hekate's menu anytime." },
+                m_bootMode == OPENPAK_BOOT_AUTOBOOT,
+                [this]() {
+                    m_bootMode = OPENPAK_BOOT_AUTOBOOT;
+                    m_step = STEP_ALBUM;
                     renderStep(true);
                 });
 
-        } else if (m_step == STEP_EXTRAS_REVIEW) {
+            addOptionRow(
+                "Add to Launch menu only",
+                badgeFor(OPENPAK_BOOT_LAUNCH_ONLY, hek_ab == 1 ? "Keep current Auto Boot" : (hek_ab < 0 ? "Creates Launch menu" : "")),
+                { "ABOUT: ADD TO LAUNCH MENU ONLY",
+                  "Adds a new OpenPak button to Hekate's Launch menu and keeps More configs → OpenPak ready.",
+                  "Never turns on Auto Boot and never edits any of your existing Hekate buttons.",
+                  "How you start",
+                  "Open Hekate → Launch → OpenPak whenever you want to play on OpenPak." },
+                m_bootMode == OPENPAK_BOOT_LAUNCH_ONLY,
+                [this]() {
+                    m_bootMode = OPENPAK_BOOT_LAUNCH_ONLY;
+                    m_step = STEP_ALBUM;
+                    renderStep(true);
+                });
+
+            addOptionRow(
+                "More configs only (don't touch Launch menu)",
+                badgeFor(OPENPAK_BOOT_MORE_CONFIGS, "Hands-off"),
+                { "ABOUT: MORE CONFIGS ONLY",
+                  "Adds a dedicated OpenPak option inside Hekate's More configs menu only.",
+                  "Never opens, checks, or changes your main Hekate Launch menu at all.",
+                  "How you start",
+                  "Open Hekate → More configs → OpenPak (or set Auto Boot to it yourself inside Hekate)." },
+                m_bootMode == OPENPAK_BOOT_MORE_CONFIGS,
+                [this]() {
+                    m_bootMode = OPENPAK_BOOT_MORE_CONFIGS;
+                    m_step = STEP_ALBUM;
+                    renderStep(true);
+                });
+        } else if (m_step == STEP_ALBUM) {
+            m_stepHeader->setText("Album button behavior");
+            m_summary->setText("Choose what happens when you tap the Album icon on your HOME menu.");
+
+            firstFocus = addOptionRow(
+                "Open Album normally (hold R for Homebrew Menu)",
+                "Recommended",
+                { "ABOUT: OPEN ALBUM NORMALLY",
+                  "Tapping Album opens your screenshots and videos like a normal Switch. Hold R while tapping Album whenever you want the Homebrew Menu.",
+                  "Doesn't remove the Homebrew Menu — and holding R while opening any game still opens the Homebrew Menu too.",
+                  "Why recommended",
+                  "OpenPak apps live right on your HOME menu, so your Album button can work normally again." },
+                m_optAlbum,
+                [this]() {
+                    m_optAlbum = true;
+                    m_step = STEP_UPDATES;
+                    renderStep(true);
+                });
+
+            addOptionRow(
+                "Keep current Album behavior",
+                "Leave untouched",
+                { "ABOUT: KEEP CURRENT ALBUM BEHAVIOR",
+                  "Leaves your Album button working exactly the way it does right now.",
+                  "Makes zero changes to your button shortcuts.",
+                  "When to pick",
+                  "Choose this if you prefer tapping Album directly to open the Homebrew Menu." },
+                !m_optAlbum,
+                [this]() {
+                    m_optAlbum = false;
+                    m_step = STEP_UPDATES;
+                    renderStep(true);
+                });
+        } else if (m_step == STEP_UPDATES) {
+            m_stepHeader->setText("Automatic updates for new games");
+            m_summary->setText("Choose whether OpenPak stays ready for newly added games automatically.");
+
+            firstFocus = addOptionRow(
+                "Update automatically",
+                "Recommended",
+                { "ABOUT: UPDATE AUTOMATICALLY",
+                  "Keeps your Switch ready for newly supported OpenPak games automatically in the background whenever you're online.",
+                  "Never changes your own settings, never runs offline, and doesn't slow down your Switch.",
+                  "Clean removal",
+                  "Switching back to Nintendo removes it completely." },
+                m_optFetchd,
+                [this]() {
+                    m_optFetchd = true;
+                    m_step = STEP_REVIEW;
+                    renderStep(true);
+                });
+
+            addOptionRow(
+                "Manual updates only",
+                "Nothing in background",
+                { "ABOUT: MANUAL UPDATES ONLY",
+                  "Sets up today's supported OpenPak games once with nothing running in the background.",
+                  "Never checks for updates on its own or runs in the background.",
+                  "Good to know",
+                  "When OpenPak adds new games later, just open Switch Patcher and apply once to get them." },
+                !m_optFetchd,
+                [this]() {
+                    m_optFetchd = false;
+                    m_step = STEP_REVIEW;
+                    renderStep(true);
+                });
+        } else if (m_step == STEP_REVIEW) {
             m_stepHeader->setText(m_wantOpenPak ? "Review your setup" : "Restore Nintendo");
-            if (!m_wantOpenPak) m_summary->setText("Remove OpenPak settings, certificates, boot files and optional modules from the SD card.");
+            auto* reviewBox = new brls::Box(brls::Axis::COLUMN);
+            reviewBox->setFocusable(true);
+            reviewBox->setHideHighlight(true);
 
             if (m_wantOpenPak) {
-                auto* albumCell = new brls::BooleanCell();
-                albumCell->init("Open Album normally (hold R for Homebrew Menu)", m_optAlbum, [this](bool v) {
-                    m_optAlbum = v;
-                });
-                m_stepBody->addView(albumCell);
-                firstFocus = albumCell;
-
-                auto* fetchdCell = new brls::BooleanCell();
-                fetchdCell->init("Update network settings automatically", m_optFetchd, [this](bool v) {
-                    m_optFetchd = v;
-                });
-                m_stepBody->addView(fetchdCell);
-
-                bool has_keys = fileExists("/switch/prod.keys") || fileExists("/bootloader/prod.keys");
-                m_stepBody->addView(makeInfoRow(
+                m_summary->setText("Check your choices below, then press A to finish setup.");
+                std::string modeStr = m_wantHoc
+                    ? (m_hocImportTuning ? "OpenPak + Horizon-OC (existing tuning)" : "OpenPak + Horizon-OC (defaults)")
+                    : "Standard";
+                reviewBox->addView(makeStaticInfoRow("Speed mode", modeStr));
+                reviewBox->addView(makeStaticInfoRow("Where to use OpenPak", mmcTargetName(m_mmcTarget)));
+                reviewBox->addView(makeStaticInfoRow("Starting from Hekate", bootModeName(m_bootMode)));
+                reviewBox->addView(makeStaticInfoRow(
+                    "Album button",
+                    m_optAlbum ? "Open Album normally (hold R for Homebrew)" : "Keep current behavior"));
+                reviewBox->addView(makeStaticInfoRow(
+                    "New game updates",
+                    m_optFetchd ? "Update automatically" : "Manual updates only"));
+                bool has_keys = fileExists("/switch/prod.keys") || fileExists("/prod.keys") ||
+                                fileExists("/config/openpak/ksp-retail-modulus.bin");
+                reviewBox->addView(makeStaticInfoRow(
                     "Cloud saves",
-                    has_keys ? "Ready" : "Optional · prod.keys missing"));
+                    has_keys ? "Ready" : "Optional · prod.keys not found"));
+            } else {
+                m_summary->setText("OpenPak will be removed cleanly. Your games, saves, and your own Hekate buttons stay safe.");
+                reviewBox->addView(buildAboutCard({
+                    "WHAT HAPPENS WHEN YOU REMOVE OPENPAK",
+                    "Removes OpenPak online settings, HOME branding, automatic game updates, and optional Horizon-OC changes.",
+                    "Never deletes your games, saved data, screenshots, homebrew apps, or your own Hekate menu buttons.",
+                    "Hekate menu",
+                    "Removes the OpenPak Launch button and restores your previous Auto Boot setting without touching your own buttons."
+                }));
             }
 
-            if (m_wantOpenPak) {
-                std::string summary = m_wantHoc ? "OpenPak + Horizon-OC" : "Standard OpenPak";
-                if (m_wantHoc) summary += m_hocImportTuning ? " (existing tuning)" : " (defaults)";
-                m_summary->setText(summary + "  ·  " + mmcTargetName(m_mmcTarget));
-            }
+            reviewBox->registerAction(m_wantOpenPak ? "Apply setup" : "Remove OpenPak", brls::BUTTON_A,
+                [this, fw_ok, assets, fw](brls::View*) {
+                    if (m_wantOpenPak && !assets) {
+                        brls::Application::notify(openpak_tr(STR_ASSETS_MISSING_ENABLE));
+                        return true;
+                    }
+                    if (m_wantOpenPak && !fw_ok) {
+                        char buf[256];
+                        std::snprintf(buf, sizeof(buf), openpak_tr(STR_UNSUPPORTED_FW_ENABLE), OPENPAK_FIRMWARE, fw.c_str());
+                        brls::Application::notify(buf);
+                        if (const auto* g = findGuideBySlug("02-update-firmware-atmosphere")) openGuideModal(*g);
+                        return true;
+                    }
+                    startApplyAsync();
+                    return true;
+                });
 
-            auto* applyBtn = new brls::Button();
-            applyBtn->setStyle(&brls::BUTTONSTYLE_PRIMARY);
-            applyBtn->setText(m_wantOpenPak ? "Apply setup" : "Remove OpenPak");
-            applyBtn->setMarginTop(26);
-            applyBtn->registerClickAction([this, fw_ok, assets, fw](brls::View*) {
-                if (m_wantOpenPak && !assets) {
-                    brls::Application::notify(openpak_tr(STR_ASSETS_MISSING_ENABLE));
-                    return true;
-                }
-                if (m_wantOpenPak && !fw_ok) {
-                    char buf[256];
-                    std::snprintf(buf, sizeof(buf), openpak_tr(STR_UNSUPPORTED_FW_ENABLE), OPENPAK_FIRMWARE, fw.c_str());
-                    brls::Application::notify(buf);
-                    if (const auto* g = findGuideBySlug("02-update-firmware-atmosphere")) openGuideModal(*g);
-                    return true;
-                }
-                startApplyAsync();
-                return true;
-            });
-            applyBtn->updateActionHint(brls::BUTTON_A, m_wantOpenPak ? "Apply" : "Remove");
-            m_stepBody->addView(applyBtn);
-            if (!firstFocus) firstFocus = applyBtn;
+            m_stepBody->addView(reviewBox);
+            firstFocus = reviewBox;
         }
 
         if (m_selectedOption) firstFocus = m_selectedOption;
@@ -1638,6 +1877,7 @@ private:
             const GuideEntry* guide = nullptr;
             if (m_lastSuccess) {
                 std::lock_guard<std::mutex> lk(m_state->mu);
+                line(m_state->boot_note, 17);
                 line(m_state->loader_note, 16);
                 line(m_state->album_note, 16);
                 line(m_state->ksp_note, 16);
@@ -1653,7 +1893,7 @@ private:
             } else {
                 guide = recommendGuideForError(m_lastError);
                 page->registerAction(openpak_tr(STR_HINT_BACK), brls::BUTTON_B, [this](brls::View*) {
-                    m_step = STEP_EXTRAS_REVIEW;
+                    m_step = STEP_REVIEW;
                     renderStep(true);
                     return true;
                 });
@@ -1684,6 +1924,7 @@ private:
         bool import_hoc = m_hocImportTuning && m_hasHocPreview;
         HocPreview preview_copy = m_hocPreview;
         openpak_mmc_target target = m_mmcTarget;
+        openpak_boot_mode boot_mode = m_bootMode;
         bool opt_album = m_optAlbum;
         bool opt_fetchd = m_optFetchd;
         std::string ip;
@@ -1698,9 +1939,11 @@ private:
         const char* mode_label = !want_openpak ? "Nintendo" : (want_hoc ? "OpenPak + HOC" : "OpenPak");
 
         auto alive = m_alive;
-        m_state->spawnWorker([this, alive, want_openpak, want_hoc, import_hoc, preview_copy, target, opt_album, opt_fetchd, ip, again, mode_label]() {
+        m_state->spawnWorker([this, alive, want_openpak, want_hoc, import_hoc, preview_copy, target, boot_mode, opt_album, opt_fetchd, ip, again, mode_label]() {
             char err[256]{};
             openpak_set_mmc_target(target);
+            openpak_set_boot_mmc(static_cast<int>(target));
+            openpak_set_boot_mode(boot_mode);
 
             bool applied = openpak_hoc_begin_import(want_openpak && want_hoc, import_hoc ? &preview_copy : nullptr, err, sizeof(err));
             if (applied) {
@@ -1770,6 +2013,9 @@ private:
                     m_state->enabled = want_openpak;
                     m_state->pending_reboot = true;
                     m_state->pkg_outdated = want_openpak ? openpak_package_outdated() : 0;
+                    m_state->hekate_autoboot = openpak_hekate_autoboot_status();
+                    m_state->saved_boot_mode = openpak_saved_boot_mode();
+                    m_state->boot_note = openpak_boot_note();
                     m_state->loader_note = loader_n;
                     m_state->album_note = album_n;
                     m_state->album_ok = album_ok;

@@ -3,6 +3,36 @@
 Generated from git history on 2026-09-15. `git log` stays the source
 of truth; this file is the readable summary.
 
+## v0.7.0 — 2026-12-28
+
+- **Append-only Hekate startup & More configs support (fixes `openpak/switch-patcher#5`):**
+  - Switch Patcher no longer requires, validates, or rewrites existing user entries in
+    `/bootloader/hekate_ipl.ini` (`fusee.bin`, Xenosphere/Vista, custom packs, missing
+    `hekate_ipl.ini`, and already-applied setups all work without `Hekate conflict` errors).
+  - Added three explicit Hekate startup choices in `source/system.c` (`openpak_boot_mode`):
+    - **Add to Launch menu & start automatically (`OPENPAK_BOOT_AUTOBOOT`)**: appends a
+      self-contained `# OpenPak start` … `# OpenPak end` block and points `[config] autoboot`
+      at it, saving prior `autoboot`/`autoboot_list` in `/switch/openpak/system/autoboot.original`
+      for clean restoration.
+    - **Add to Launch menu only (`OPENPAK_BOOT_LAUNCH_ONLY`)**: appends the OpenPak block without
+      changing Auto Boot (pre-selected automatically when Auto Boot is off).
+    - **More configs only (`OPENPAK_BOOT_MORE_CONFIGS`)**: never opens or modifies
+      `hekate_ipl.ini` at all (pre-selected automatically when no `hekate_ipl.ini` exists).
+  - Always writes and maintains `/bootloader/ini/openpak.ini` (including Save Data Cloud
+    `kip1patch=openpak_ksp` and Horizon-OC `kip1=` for the active MMC; stripped cleanly on
+    Nintendo restore while preserving bootstrap entries).
+  - Legacy `<= v0.6.3` setups (`boot.original`/`boot.managed`) surgically revert rewritten lines
+    on upgrade or Nintendo restore while keeping all user additions intact.
+  - Updated offline `inspect_boot()` and `inspector/test.py` to match.
+- **7-screen player-friendly Borealis setup wizard (`source/ui_main.cpp`):**
+  - Split setup into 7 dedicated screens (**Network → Speed → System → Hekate → Album →
+    Automatic Updates → Review**) with live, plain-language **About** cards (`What it does`,
+    `What it doesn't`, and context) on every decision screen.
+  - Smart defaults preserve the user's previous Hekate startup choice (`Current`) and otherwise
+    adapt to existing Hekate Auto Boot status.
+  - Removed duplicate body buttons across Review, Restore Nintendo, Custom HOME notice, and
+    Atmosphère preflight screens so footer actions (`A` / `B` / `Y`) own confirmation cleanly.
+
 ## v0.6.3 — 2026-12-27
 
 - **Fix HOME Menu load & System Settings slowdown after `v0.6.1` (`openpak/prds#790`):**

@@ -202,12 +202,12 @@ const std::vector<GuideEntry>& allGuides() {
         },
         {
             "06-fix-boot-config-changed",
-            "Fix Hekate Boot Config Conflict",
+            "Fix Hekate Boot & Loader Conflicts",
             "Boot & Hekate",
-            "Resolves hekate_ipl.ini conflicts, missing pkg3/fss0 entries, or Loader KIP overrides.",
-            "1. Check /bootloader/hekate_ipl.ini has a CFW entry using pkg3=atmosphere/package3 (or fss0).\n"
-            "2. Remove any conflicting third-party Loader KIP in /atmosphere/kips/.\n"
-            "3. Compare hekate_ipl.ini against /switch/openpak/system/boot.original if edited manually."
+            "Resolves Hekate startup issues or third-party Loader overrides.",
+            "1. In Switch Patcher, choose Launch menu or More configs only (your existing Hekate buttons stay untouched).\n"
+            "2. Remove any conflicting third-party Loader file in /atmosphere/kips/.\n"
+            "3. You can always start OpenPak from Hekate -> More configs -> OpenPak."
         },
         {
             "07-fix-2321-4992",

@@ -61,6 +61,12 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
         api.openpak_system_install.restype=api.openpak_system_remove.restype=c.c_bool
         api.openpak_system_install.argtypes=api.openpak_system_remove.argtypes=[c.c_char_p,c.c_int]
         api.openpak_ksp_note.restype=c.c_char_p
+        api.openpak_boot_note.restype=c.c_char_p
+        api.openpak_set_boot_mode.argtypes=[c.c_int]
+        api.openpak_get_boot_mode.restype=c.c_int
+        api.openpak_set_boot_mmc.argtypes=[c.c_int]
+        api.openpak_hekate_autoboot_status.restype=c.c_int
+        api.openpak_saved_boot_mode.restype=c.c_int
         return api
     # The default build applies Save Data Cloud; explicitly opt in to a rehearsal build.
     api=load('system.so');rehearsal=load('system-dry.so','-DOPENPAK_KSP_DRY_RUN=1')
@@ -592,7 +598,9 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
         assert hflag.read_bytes()==b''
         for f,v in old.items():assert (hdir/(f.name+'.original')).read_bytes()==v
         hline=b'kip1=switch/openpak/system/hoc/boot/*\r\n'
-        assert hboot.read_bytes()==boot_expected.replace(b'emummcforce',hline+b'emummcforce')
+        hgot=hboot.read_bytes()
+        assert hgot.startswith(boot_original) and b'# OpenPak start\r\n[OpenPak (emuMMC)]\r\n' in hgot and hgot.count(hline)==1
+        assert b'kip1=switch/openpak/system/hoc/boot/*\n' in (hroot/'bootloader/ini/openpak.ini').read_bytes()
         mode(True)
         assert hboot.read_bytes().count(hline)==1
         assert begin(False) and not finish(False) and api.openpak_hoc_active()
@@ -601,7 +609,8 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
         assert not begin(False) and hclock.read_bytes()==b'edited' and hflag.exists()
         hclock.write_bytes((repo/'romfs/hoc/hoc-clk.nsp').read_bytes())
         mode(False)
-        assert hboot.read_bytes()==boot_expected and not any(f.exists() for f in (*old,hcopy))
+        assert hboot.read_bytes().startswith(boot_original) and hline not in hboot.read_bytes()
+        assert not any(f.exists() for f in (*old,hcopy))
         mode(True)
         emu.value=False  # recovery remains available
         mode(False,True)
@@ -613,22 +622,17 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
                b'[Sys]\npkg3=atmosphere/package3\nemummc_force_disable=1\n')
         hboot.write_bytes(mixed)
         mode(True)
-        assert hboot.read_bytes().count(hline)==1 and hline in hboot.read_bytes().split(b'[Stock]')[0]
+        assert hboot.read_bytes().startswith(mixed) and hboot.read_bytes().count(hline)==1
         mode(False,True)
         assert hboot.read_bytes()==mixed
-        # sysMMC: HOC targets only [Sys], never [CFW] (emummcforce=1) or [Stock], and fails cleanly if no sysMMC entry exists.
+        # sysMMC: appended [OpenPak (sysMMC)] carries HOC kip1 without touching any user entry (even when no sysMMC entry existed before).
         emu.value=False
         hboot.write_bytes(boot_original)
-        assert begin(True) and not finish(api.openpak_system_install(herr,256))
-        assert not hcopy.exists() and not hloader.exists()
-        hboot.write_bytes(mixed)
         mode(True)
         sys_got=hboot.read_bytes()
-        assert sys_got.count(b'kip1=switch/openpak/system/hoc/boot/*')==1
-        assert b'[Sys]\npkg3=atmosphere/package3-openpak\nkip1=switch/openpak/system/hoc/boot/*\r\nemummc_force_disable=1\n' in sys_got
-        assert b'[Stock]\nfss0=atmosphere/package3-openpak\nstock=1\n' in sys_got
+        assert sys_got.startswith(boot_original) and b'[OpenPak (sysMMC)]\r\npkg3=atmosphere/package3-openpak\r\nemummc_force_disable=1\r\nkip1=switch/openpak/system/hoc/boot/*\r\n' in sys_got
         mode(False,True)
-        assert hboot.read_bytes()==mixed
+        assert hboot.read_bytes()==boot_original
         emu.value=True
         bad=tmp/'bad-hoc/romfs/hoc'
         bad.mkdir(parents=True)
@@ -658,25 +662,40 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
                 assert not api.openpak_system_install(err,256) and b'1.12.2 on SD' in err.value,err.value
             package.write_bytes(original)
             original_stat=package.stat()
+            api.openpak_set_boot_mode(0) # OPENPAK_BOOT_LAUNCH_ONLY
+            api.openpak_set_boot_mmc(-1)
+            # Missing hekate_ipl.ini: succeeds in More configs mode without creating hekate_ipl.ini,
+            # and succeeds in Launch mode by creating a minimal hekate_ipl.ini with [OpenPak (emuMMC)].
             boot.unlink()
-            assert not api.openpak_system_install(err,256) and b'Missing /bootloader' in err.value
-            boot.write_bytes(boot_original)
+            assert api.openpak_hekate_autoboot_status()==-1
+            api.openpak_set_boot_mode(2) # OPENPAK_BOOT_MORE_CONFIGS
             assert api.openpak_system_install(err,256),err.value
-            assert boot.read_bytes()==boot_expected and package.read_bytes()==original
+            assert not boot.exists() and (root/'bootloader/ini/openpak.ini').exists()
+            assert api.openpak_saved_boot_mode()==2
+            assert api.openpak_system_remove(err,256),err.value
+            # Launch-only mode with existing hekate_ipl.ini: appends marked OpenPak block, never touches user entries or Auto Boot.
+            api.openpak_set_boot_mode(0)
+            boot.write_bytes(boot_original)
+            assert api.openpak_hekate_autoboot_status()==1
+            assert api.openpak_system_install(err,256),err.value
+            appended=boot.read_bytes()
+            assert appended.startswith(boot_original) and b'# OpenPak start\r\n[OpenPak (emuMMC)]\r\npkg3=atmosphere/package3-openpak\r\nemummcforce=1\r\n# OpenPak end\r\n' in appended
+            assert package.read_bytes()==original and api.openpak_saved_boot_mode()==0
             patched=alternate.read_bytes();assert patched==store
             alternate_stat=alternate.stat()
             assert api.openpak_system_install(err,256),err.value
+            assert boot.read_bytes()==appended
             assert alternate.stat().st_mtime_ns==alternate_stat.st_mtime_ns
             assert alternate.stat().st_ino==alternate_stat.st_ino
             # Recovery after a power loss between the two configuration renames.
             boot.rename(str(boot)+'.openpak-previous')
             assert api.openpak_system_install(err,256),err.value
-            # Preserve unrelated certificate or boot configuration edits.
+            # Preserve unrelated certificate edits.
             overlay.write_bytes(b'changed elsewhere')
             assert not api.openpak_system_install(err,256)
             assert overlay.read_bytes()==b'changed elsewhere'
             assert not api.openpak_system_remove(err,256) and b'Certificate overlay' in err.value
-            assert boot.read_bytes()==boot_expected
+            assert boot.read_bytes()==appended
             # An overlay of ours in another layout (what an older build wrote): re-apply replaces it.
             overlay.write_bytes((state/'certificate.managed').read_bytes()+b'\0\0\0\0')
             assert api.openpak_system_install(err,256),err.value
@@ -686,8 +705,7 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
             assert api.openpak_system_install(err,256),err.value
             assert overlay.read_bytes()==(state/'certificate.managed').read_bytes()
             # The backup metadata deleted under an active overlay: ours is not the original, so
-            # disable must take it away rather than restore it. The metadata is put back
-            # afterwards, since the rest of this round still checks the original is honoured.
+            # disable must take it away rather than restore it.
             names=['certificate.original','certificate.absent','certificate.managed']
             kept={n:(state/n).read_bytes() for n in names if (state/n).exists()}
             for n in names:(state/n).unlink(missing_ok=True)
@@ -696,19 +714,57 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
             for n in names:(state/n).unlink(missing_ok=True)
             for n,data in kept.items():(state/n).write_bytes(data)
             overlay.write_bytes((state/'certificate.managed').read_bytes())
-            boot.write_bytes(boot_expected+b'# user edit\n')
-            assert not api.openpak_system_remove(err,256) and b'Hekate conflict' in err.value
-            assert not api.openpak_system_install(err,256) and b'Hekate conflict' in err.value
-            assert boot.read_bytes()==boot_expected+b'# user edit\n'
-            # Hekate menu edits survive re-apply and removal. The original stays untouched.
-            edited=boot_expected.replace(b'autoboot=4',b'autoboot=12\r\nbootwait=3')
-            boot.write_bytes(edited)
+            # User edits to hekate_ipl.ini (adding Android/Vista/comments) NEVER conflict and survive re-apply & Nintendo restore!
+            user_edit=b'[Android]\r\npayload=bootloader/payloads/android.bin\r\n'
+            boot.write_bytes(boot.read_bytes()+user_edit)
             assert api.openpak_system_install(err,256),err.value
-            assert (state/'boot.original').read_bytes()==boot_original and boot.read_bytes()==edited
-            edited=edited.replace(b'bootwait=3',b'bootwait=0')
-            boot.write_bytes(edited)
+            assert user_edit in boot.read_bytes() and boot.read_bytes().count(b'# OpenPak start')==1
             assert api.openpak_system_remove(err,256),err.value
-            assert boot.read_bytes()==edited.replace(b'package3-openpak',b'package3')
+            assert boot.read_bytes()==boot_original+user_edit
+            # Auto Boot mode: sets autoboot to the appended OpenPak entry (index 2 here) without touching existing entries,
+            # and restores the exact prior autoboot=4 on Launch-only or Restore Nintendo.
+            boot.write_bytes(boot_original)
+            api.openpak_set_boot_mode(1) # OPENPAK_BOOT_AUTOBOOT
+            assert api.openpak_system_install(err,256),err.value
+            ab_got=boot.read_bytes()
+            assert b'autoboot=2\r\n' in ab_got and b'[CFW]\r\npkg3=atmosphere/package3\r\nemummcforce=1\r\n' in ab_got
+            assert api.openpak_saved_boot_mode()==1
+            # Switching from Auto Boot -> Launch-only restores original autoboot=4 while keeping [OpenPak (emuMMC)].
+            api.openpak_set_boot_mode(0)
+            assert api.openpak_system_install(err,256),err.value
+            assert boot.read_bytes()==appended and not (state/'autoboot.original').exists()
+            # Re-enable Auto Boot and then Restore Nintendo: returns byte-for-byte to boot_original!
+            api.openpak_set_boot_mode(1)
+            assert api.openpak_system_install(err,256),err.value
+            assert api.openpak_system_remove(err,256),err.value
+            assert boot.read_bytes()==boot_original
+            # fusee.bin-only / custom pack / already-package3-openpak (#5) all succeed cleanly!
+            for special in [
+                b'[config]\nautoboot=0\n[Atmosphere]\npayload=bootloader/payloads/fusee.bin\n',
+                b'[config]\nautoboot=0\n[Vista]\npkg3=atmosphere/package3-xenosphere\n',
+                b'[config]\nautoboot=0\n[CFW]\npkg3=atmosphere/package3-openpak\nemummcforce=1\n',
+            ]:
+                api.openpak_set_boot_mode(0)
+                boot.write_bytes(special)
+                assert api.openpak_hekate_autoboot_status()==0
+                assert api.openpak_system_install(err,256),err.value
+                assert boot.read_bytes().startswith(special) and b'# OpenPak start\n' in boot.read_bytes()
+                assert api.openpak_system_remove(err,256),err.value
+                assert boot.read_bytes()==special
+            # Legacy <= v0.6.3 migration: boot.original + rewritten entries + user additions cleanly migrate & restore.
+            legacy_live=boot_expected+b'[Vista]\r\npkg3=atmosphere/package3-xenosphere\r\n'
+            boot.write_bytes(legacy_live)
+            (state/'boot.original').write_bytes(boot_original)
+            (state/'boot.managed').write_bytes(boot_expected)
+            api.openpak_set_boot_mode(0)
+            assert api.openpak_system_install(err,256),err.value
+            migrated=boot.read_bytes()
+            assert b'[CFW]\r\npkg3=atmosphere/package3\r\nemummcforce=1\r\n' in migrated
+            assert b'[Vista]\r\npkg3=atmosphere/package3-xenosphere\r\n' in migrated
+            assert b'# OpenPak start\r\n[OpenPak (emuMMC)]\r\n' in migrated
+            assert not (state/'boot.original').exists()
+            assert api.openpak_system_remove(err,256),err.value
+            assert boot.read_bytes()==boot_original+b'[Vista]\r\npkg3=atmosphere/package3-xenosphere\r\n'
             boot.write_bytes(boot_original)
             assert api.openpak_system_install(err,256),err.value
             assert api.openpak_system_remove(err,256),err.value
@@ -721,7 +777,7 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
             assert api.openpak_system_install(err,256),err.value
             assert alternate.stat().st_ino==alternate_stat.st_ino
             assert api.openpak_system_remove(err,256),err.value
-        print('PASS: enable, reapply, interrupted activation, our own overlay replaced, conflict refusal, disable; active package untouched')
+        print('PASS: append-only Hekate (Launch, Auto Boot, More configs), custom/fusee/#5, legacy migration, user edits preserved')
         # Per-console fallback client certificate + untouched exosphere.ini (v0.4.0+).
         croot=tmp/'client-pki';cstate=croot/'switch/openpak/system';cstate.mkdir(parents=True)
         (cstate/'source.bdf').write_bytes(source)
@@ -785,7 +841,7 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
         err=c.create_string_buffer(256)
         alternate.write_bytes(previous)                                   # disabled, older build's file
         assert api.openpak_system_install(err,256),err.value
-        assert alternate.read_bytes()==store and boot.read_bytes()==boot_expected
+        assert alternate.read_bytes()==store and b'# OpenPak start\r\n' in boot.read_bytes()
         alternate.write_bytes(previous)                                   # enabled by an older build
         assert api.openpak_system_install(err,256),err.value
         assert alternate.read_bytes()==store
@@ -797,11 +853,12 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
         assert api.openpak_system_install(err,256),err.value
         assert alternate.read_bytes()==store and not Path(str(alternate)+'.openpak-previous').exists()
         # Anything else at package3-openpak is somebody's: kept, and setup stops.
+        expected_boot_now=boot.read_bytes()
         for foreign in [previous[:0x200000]+bytes([previous[0x200000]^0xff])+previous[0x200001:],store[:-1]+bytes([store[-1]^1]),b'not a package']:
             alternate.write_bytes(foreign)
             assert not api.openpak_system_install(err,256)
             assert err.value==b'OpenPak boot package changed; existing file preserved',err.value
-            assert alternate.read_bytes()==foreign and boot.read_bytes()==boot_expected
+            assert alternate.read_bytes()==foreign and boot.read_bytes()==expected_boot_now
         # The packages earlier releases wrote are OpenPak's too: replaced, not preserved, and
         # openpak_package_outdated() reports the expected age so launch warnings stay accurate.
         for want,(expected_age,path) in OLD_STORE.items():
@@ -832,12 +889,11 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
         assert boot.read_bytes()==boot_original and package.read_bytes()==original and alternate.read_bytes()==store
         stat=alternate.stat()
         assert api.openpak_system_install(err,256),err.value
-        assert alternate.stat().st_ino==stat.st_ino and boot.read_bytes()==boot_expected
+        assert alternate.stat().st_ino==stat.st_ino and b'# OpenPak start\r\n' in boot.read_bytes()
         assert api.openpak_system_remove(err,256),err.value
         print('PASS: upgrade from the ams_mitm-only package (enabled, disabled, interrupted), foreign package kept, reapply, disable')
-    # Save Data Cloud (docs/save-data-cloud.md): enable writes patches.ini's four [FS:…] sections and
-    # asks for them from the entries that boot this MMC; Nintendo takes them away; others' bytes stay.
-    # Exercise the default build, without a compile-time override.
+    # Save Data Cloud (docs/save-data-cloud.md): enable writes patches.ini's six [FS:…] sections and
+    # requests kip1patch=openpak_ksp from OpenPak's own entries; Nintendo takes them away; user entries untouched.
     if a.package3:
         fw=(c.c_char*16).in_dll(api,'openpak_test_firmware');emu=c.c_bool.in_dll(api,'openpak_test_emummc')
         root=tmp/'ksp';state=root/'switch/openpak/system';state.mkdir(parents=True)
@@ -853,18 +909,23 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
         patches=root/'bootloader/patches.ini';user=b'# sigpatches\n[FS:34383ee799926340]\n.nosigchk=0:0x194A0:0x4:BA090094,E0031F2A\n'
         patches.write_bytes(user)
         log=state/'save-data-cloud.log';dry=root/'switch/openpak/save-data-cloud.dry-run'
+        openpak_ini=root/'bootloader/ini/openpak.ini'
         root_bytes=str(root).encode();c.c_char_p.in_dll(api,'openpak_root').value=root_bytes
         err=c.create_string_buffer(256)
-        openpak=boot_transform(ipl)
+        api.openpak_set_boot_mode(0)
+        api.openpak_set_boot_mmc(-1)
         def asks(entry):
-            return b'[%s]\npkg3=atmosphere/package3-openpak\nkip1patch=openpak_ksp\n'%entry in boot.read_bytes()
+            txt=boot.read_bytes()
+            return (b'[%s]\npkg3=atmosphere/package3-openpak\n'%entry in txt and
+                    b'kip1patch=openpak_ksp\n' in txt.split(b'# OpenPak start')[1])
         # Another firmware: OpenPak goes on, Save Data Cloud does not, and says why.
         fw.value=b'22.5.0'
         assert api.openpak_system_install(err,256),err.value
         assert b'needs firmware 23.0.0, 23.0.1, 23.5.0 or 23.6.0' in api.openpak_ksp_note() and patches.read_bytes()==user
-        assert boot.read_bytes()==openpak and b'kip1patch=openpak_ksp' not in boot.read_bytes()
+        assert boot.read_bytes().startswith(ipl) and b'kip1patch=openpak_ksp' not in boot.read_bytes()
+        assert b'kip1patch=openpak_ksp' not in openpak_ini.read_bytes()
         assert api.openpak_system_remove(err,256) and boot.read_bytes()==ipl
-        # 23.0.1 on emuMMC: their sigpatches kept, ours after them; only the emuMMC entry asks.
+        # 23.0.1 on emuMMC: their sigpatches kept, ours after them; OpenPak's emuMMC entry asks, user entries untouched.
         fw.value=b'23.0.1';emu.value=True
         assert api.openpak_system_install(err,256),err.value
         assert api.openpak_ksp_note()==b'',api.openpak_ksp_note()
@@ -872,20 +933,23 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
         assert p.startswith(user) and p.count(b'.openpak_ksp=1:0x')==24 and b'[FS:fdaf163288e10805]\n' in p
         assert b'[FS:01ed6b874c1fef41]\n' in p and b'[FS:7b902837f2002749]\n' in p
         assert b'[FS:f4800749fa5f1188]\n' in p and b'[FS:18a5c20aca04ad0c]\n' in p
-        assert asks(b'CFW (emuMMC)') and not asks(b'CFW (sysMMC)') and boot.read_bytes().count(b'openpak_ksp')==1
-        assert (state/'boot.managed').read_bytes()==boot.read_bytes() and (state/'patches.ini.previous').read_bytes()==user
+        assert boot.read_bytes().startswith(ipl)
+        assert asks(b'OpenPak (emuMMC)') and not asks(b'OpenPak (sysMMC)') and boot.read_bytes().count(b'openpak_ksp')==1
+        assert openpak_ini.read_bytes().count(b'openpak_ksp')==1
+        assert (state/'patches.ini.previous').read_bytes()==user
         assert b'+ kip1patch=openpak_ksp' in log.read_bytes() and b'+ [FS:34383ee799926340]' in log.read_bytes()
         assert b'+ [FS:7b902837f2002749]' in log.read_bytes() and b'+ [FS:18a5c20aca04ad0c]' in log.read_bytes()
         st=patches.stat()
         assert api.openpak_system_install(err,256),err.value                   # re-apply: nothing rewritten
-        assert patches.stat().st_mtime_ns==st.st_mtime_ns and asks(b'CFW (emuMMC)')
-        # Nintendo: the request goes with boot.original, then our sections; their file byte for byte.
+        assert patches.stat().st_mtime_ns==st.st_mtime_ns and asks(b'OpenPak (emuMMC)')
+        # Nintendo: our block leaves hekate_ipl.ini, openpak_ksp leaves openpak.ini, then our sections leave patches.ini.
         assert api.openpak_system_remove(err,256),err.value
         assert boot.read_bytes()==ipl and patches.read_bytes()==user and api.openpak_ksp_note()==b''
-        # The same on sysMMC: only the sysMMC CFW entry, never the stock one.
+        assert b'openpak_ksp' not in openpak_ini.read_bytes()
+        # The same on sysMMC: OpenPak's sysMMC entry asks, user entries untouched.
         emu.value=False
         assert api.openpak_system_install(err,256),err.value
-        assert asks(b'CFW (sysMMC)') and not asks(b'CFW (emuMMC)') and boot.read_bytes().count(b'openpak_ksp')==1
+        assert asks(b'OpenPak (sysMMC)') and not asks(b'OpenPak (emuMMC)') and boot.read_bytes().count(b'openpak_ksp')==1
         assert api.openpak_system_remove(err,256) and boot.read_bytes()==ipl and patches.read_bytes()==user
         # 23.5.0 and 23.6.0 on emuMMC: all six sections (23.0.x, 23.5.0, 23.6.0 KIPs), one entry asking.
         for version in (b'23.5.0', b'23.6.0'):
@@ -896,14 +960,14 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
             assert p.startswith(user) and p.count(b'.openpak_ksp=1:0x')==24
             assert b'[FS:34383ee799926340]\n' in p and b'[FS:01ed6b874c1fef41]\n' in p
             assert b'[FS:f4800749fa5f1188]\n' in p and b'[FS:18a5c20aca04ad0c]\n' in p
-            assert asks(b'CFW (emuMMC)') and boot.read_bytes().count(b'openpak_ksp')==1
+            assert asks(b'OpenPak (emuMMC)') and boot.read_bytes().count(b'openpak_ksp')==1
             assert api.openpak_system_remove(err,256) and boot.read_bytes()==ipl and patches.read_bytes()==user
         # An upgrade from 23.5.0 to 23.6.0 keeps Save Data Cloud active and rolls back cleanly.
         fw.value=b'23.5.0';emu.value=True
-        assert api.openpak_system_install(err,256) and asks(b'CFW (emuMMC)')
+        assert api.openpak_system_install(err,256) and asks(b'OpenPak (emuMMC)')
         fw.value=b'23.6.0'
         assert api.openpak_system_install(err,256),err.value
-        assert api.openpak_ksp_note()==b'' and asks(b'CFW (emuMMC)')
+        assert api.openpak_ksp_note()==b'' and asks(b'OpenPak (emuMMC)')
         assert b'[FS:f4800749fa5f1188]\n' in patches.read_bytes() and b'[FS:18a5c20aca04ad0c]\n' in patches.read_bytes()
         assert api.openpak_system_remove(err,256) and boot.read_bytes()==ipl and patches.read_bytes()==user
         print('PASS: 23.6.0 clean install, 23.5.0 -> 23.6.0 upgrade and rollback with Save Data Cloud')
@@ -917,25 +981,28 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
         assert api.openpak_system_install(err,256)
         patches.write_bytes(b'[Loader:0123456789abcdef]\n.x=0:0x0:0x1:00,01\n'+patches.read_bytes())
         assert api.openpak_system_remove(err,256) and patches.read_bytes()==b'[Loader:0123456789abcdef]\n.x=0:0x0:0x1:00,01\n'
-        # hekate_ipl.ini changed by somebody: the remove is refused, and patches.ini, still asked for, stays.
+        # User manually adds kip1patch=openpak_ksp to their OWN entry: Nintendo succeeds without conflict, keeps patches.ini so Hekate still boots.
         patches.write_bytes(user)
         assert api.openpak_system_install(err,256)
-        boot.write_bytes(boot.read_bytes()+b'# user edit\n');before=patches.read_bytes()
-        assert not api.openpak_system_remove(err,256) and patches.read_bytes()==before
-        boot.write_bytes((state/'boot.managed').read_bytes())
-        assert api.openpak_system_remove(err,256) and patches.read_bytes()==user
+        boot.write_bytes(boot.read_bytes()+b'[Custom]\npkg3=atmosphere/package3\nkip1patch=openpak_ksp\n')
+        before=patches.read_bytes()
+        assert api.openpak_system_remove(err,256) and patches.read_bytes()==before
+        assert b'Save Data Cloud kept' in api.openpak_ksp_note()
+        boot.write_bytes(ipl)
+        assert api.openpak_system_install(err,256) and api.openpak_system_remove(err,256) and patches.read_bytes()==user
         # A patches.ini OpenPak cannot edit: left alone, no request, OpenPak still goes on.
         patches.write_bytes(b'[FS:34383ee799926340]\n\0\n')
         assert api.openpak_system_install(err,256),err.value
         assert b'not one OpenPak can edit' in api.openpak_ksp_note() and patches.read_bytes()==b'[FS:34383ee799926340]\n\0\n'
         assert b'openpak_ksp' not in boot.read_bytes()
         assert api.openpak_system_remove(err,256);patches.write_bytes(user)
-        # No hekate entry boots this MMC: nothing written.
-        (root/'emuMMC/emummc.ini').write_bytes(b'[emummc]\nenabled=0\n')
-        assert api.openpak_system_install(err,256) and b'no hekate entry boots this emuMMC' in api.openpak_ksp_note()
-        assert patches.read_bytes()==user and b'openpak_ksp' not in boot.read_bytes()
-        assert api.openpak_system_remove(err,256)
-        (root/'emuMMC/emummc.ini').write_bytes(b'[emummc]\nenabled=1\n')
+        # More configs only mode: hekate_ipl.ini untouched, yet Save Data Cloud still sets up patches.ini + openpak.ini!
+        api.openpak_set_boot_mode(2)
+        assert api.openpak_system_install(err,256),err.value
+        assert boot.read_bytes()==ipl and b'kip1patch=openpak_ksp' in openpak_ini.read_bytes()
+        assert patches.read_bytes().count(b'.openpak_ksp=1:0x')==24
+        assert api.openpak_system_remove(err,256) and patches.read_bytes()==user and b'openpak_ksp' not in openpak_ini.read_bytes()
+        api.openpak_set_boot_mode(0)
         # Dry run: the log says what would change, nothing does.
         dry.write_bytes(b'')
         assert api.openpak_system_install(err,256) and b'dry run' in api.openpak_ksp_note()
@@ -944,8 +1011,7 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
         assert b'(dry run, set by /switch/openpak/save-data-cloud.dry-run; nothing written)' in text and b'+ kip1patch=openpak_ksp' in text and text.count(b'+ .openpak_ksp=')==24
         assert api.openpak_system_remove(err,256);dry.unlink()
         fw.value=b''
-        print('PASS: Save Data Cloud: 23.0.x/23.5.0/23.6.0 only, entries of this MMC only (never stock), sigpatches kept, re-apply '
-              'idempotent, Nintendo removes all six, absent file deleted again, foreign/unreadable files kept, dry run')
+        print('PASS: Save Data Cloud: 23.0.x/23.5.0/23.6.0, append-only + More configs, sigpatches kept, re-apply idempotent, Nintendo removes all six, dry run')
         # An explicit rehearsal build: every run is a dry run, with or without the file. The log names
         # all six FS sections and the entry; the screen note says where the log is; nothing is written.
         api=rehearsal
@@ -956,7 +1022,7 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
         assert api.openpak_system_install(err,256),err.value
         assert api.openpak_ksp_note()==b'Save Data Cloud dry run stopped early, nothing written: /switch/openpak/system/save-data-cloud.log'
         assert b'result: Save Data Cloud needs firmware 23.0.0, 23.0.1, 23.5.0 or 23.6.0; this console runs 22.5.0.' in log.read_bytes()
-        assert patches.read_bytes()==user and boot.read_bytes()==openpak
+        assert patches.read_bytes()==user and b'openpak_ksp' not in boot.read_bytes()
         assert api.openpak_system_remove(err,256) and boot.read_bytes()==ipl
         rfw.value=b'23.0.1'
         for with_file in (False,True):
@@ -964,7 +1030,7 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
             for leftover in (log,state/'patches.ini.previous',state/'patches.absent'):leftover.unlink(missing_ok=True)
             assert api.openpak_system_install(err,256),err.value
             assert api.openpak_ksp_note()==b'Save Data Cloud ran as a dry run, nothing written: /switch/openpak/system/save-data-cloud.log'
-            assert patches.read_bytes()==user and b'openpak_ksp' not in boot.read_bytes() and boot.read_bytes()==openpak
+            assert patches.read_bytes()==user and b'openpak_ksp' not in boot.read_bytes()
             assert not (state/'patches.ini.previous').exists() and not (state/'patches.absent').exists()
             text=log.read_bytes()
             assert text.startswith(b'OpenPak Save Data Cloud: enable (dry run, set by this build; nothing written)\n'),text
@@ -972,7 +1038,7 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
             assert b'+ [FS:34383ee799926340]' in text and b'+ [FS:fdaf163288e10805]' in text
             assert b'+ [FS:01ed6b874c1fef41]' in text and b'+ [FS:7b902837f2002749]' in text
             assert b'+ [FS:f4800749fa5f1188]' in text and b'+ [FS:18a5c20aca04ad0c]' in text
-            assert b'+ kip1patch=openpak_ksp' in text and b'boot entries asking for openpak_ksp: [CFW (emuMMC)]\n' in text
+            assert b'+ kip1patch=openpak_ksp' in text and b'boot entries asking for openpak_ksp: [OpenPak (emuMMC)]\n' in text
             assert api.openpak_system_remove(err,256),err.value
             assert boot.read_bytes()==ipl and patches.read_bytes()==user
         dry.unlink();rfw.value=b''

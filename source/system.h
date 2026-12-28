@@ -5,6 +5,32 @@
 
 bool openpak_system_install(char *err, int errlen);
 bool openpak_system_remove(char *err, int errlen);
+// How OpenPak configures Hekate boot entries on enable:
+//   OPENPAK_BOOT_LAUNCH_ONLY:  append a marked OpenPak block to /bootloader/hekate_ipl.ini
+//                              without changing existing entries or Auto Boot.
+//   OPENPAK_BOOT_AUTOBOOT:     append a marked OpenPak block to /bootloader/hekate_ipl.ini
+//                              and set [config] autoboot to it (backing up prior Auto Boot).
+//   OPENPAK_BOOT_MORE_CONFIGS: never read or write /bootloader/hekate_ipl.ini;
+//                              only maintain /bootloader/ini/openpak.ini.
+typedef enum {
+    OPENPAK_BOOT_LAUNCH_ONLY = 0,
+    OPENPAK_BOOT_AUTOBOOT = 1,
+    OPENPAK_BOOT_MORE_CONFIGS = 2,
+} openpak_boot_mode;
+
+void openpak_set_boot_mode(openpak_boot_mode mode);
+openpak_boot_mode openpak_get_boot_mode(void);
+// Target MMC for generated Hekate entries: -1=auto, 0=both, 1=emuMMC only, 2=sysMMC only.
+void openpak_set_boot_mmc(int target);
+// Read-only inspection of /bootloader/hekate_ipl.ini for wizard defaults:
+//   1 = hekate_ipl.ini exists with autoboot > 0
+//   0 = hekate_ipl.ini exists with autoboot = 0 or unset
+//  -1 = hekate_ipl.ini missing or unreadable
+int openpak_hekate_autoboot_status(void);
+// Previously saved boot mode (0/1/2), or -1 if none saved yet.
+int openpak_saved_boot_mode(void);
+// Non-blocking boot summary note from the last install/remove.
+const char *openpak_boot_note(void);
 // What the last install/remove did not do for Save Data Cloud (never a failure of either); "" if nothing.
 // The details are in /switch/openpak/system/save-data-cloud.log.
 const char *openpak_ksp_note(void);

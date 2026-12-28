@@ -17,8 +17,11 @@ package, so a first install starts from the boot zip on the same release:
 3. Boot **OpenPak (emuMMC)** from hekate's *More configs*.
 4. Install `OpenPak-Switch-Patcher-<tag>.nsp` with an NSP installer (DBI, Goldleaf, Tinfoil
    and the like; it is a plain no-rights-ID application, no ticket).
-5. Start **OpenPak Switch Patcher** from HOME and select **OpenPak**: from then on your own
-   hekate entries boot OpenPak's package, and the bootstrap entry can be deleted.
+5. Start **OpenPak Switch Patcher** from HOME and follow the 7-screen setup wizard: choose
+   **OpenPak**, pick your speed mode and target system, and choose how Hekate starts OpenPak
+   (**Add to Launch menu & start automatically**, **Add to Launch menu only**, or **More configs
+   only**). Existing entries in `hekate_ipl.ini` are never modified, and
+   `/bootloader/ini/openpak.ini` is always kept up to date.
 
 For offline testing without installing the HOME title, `python3 tools/build-homebrew-zip.py --out homebrew.zip`
 packages the NRO alone into `switch/OpenPak-Switch-Patcher/`. To test certificate store compatibility

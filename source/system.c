@@ -54,6 +54,11 @@ static void hash(uint8_t out[32], const void *data, size_t n) { sha256CalculateH
 #define STOCK_SHA256 "a5b37d0a0d9f7be9dd116fb353d774ed96eccff8a6bc72d65ca3d9c9e970b1f8"
 #define PACKAGE_SIZE 0x800000
 #define BOOT "/bootloader/hekate_ipl.ini"
+#define OPENPAK_INI "/bootloader/ini/openpak.ini"
+#define BOOT_MODE_FILE STATE "/boot.mode"
+#define AUTOBOOT_ORIG STATE "/autoboot.original"
+#define OPENPAK_BOOT_BEGIN "# OpenPak start"
+#define OPENPAK_BOOT_END "# OpenPak end"
 #define OPENPAK_PACKAGE "/atmosphere/package3-openpak"
 #define EXOSPHERE "/exosphere.ini"
 #define PATCHES "/bootloader/patches.ini"
@@ -734,6 +739,27 @@ bool openpak_emummc_configured(void) {
 static char ksp_note[160];
 const char *openpak_ksp_note(void) { return ksp_note; }
 
+static openpak_boot_mode g_boot_mode = OPENPAK_BOOT_LAUNCH_ONLY;
+static int g_boot_mmc = -1; // -1=auto from running system, 0=both, 1=emuMMC only, 2=sysMMC only
+static char g_boot_note[192];
+
+void openpak_set_boot_mode(openpak_boot_mode mode) { g_boot_mode = mode; }
+openpak_boot_mode openpak_get_boot_mode(void) { return g_boot_mode; }
+void openpak_set_boot_mmc(int target) { g_boot_mmc = target; }
+const char *openpak_boot_note(void) { return g_boot_note; }
+
+int openpak_saved_boot_mode(void) {
+    size_t n = 0;
+    uint8_t *b = read_file(BOOT_MODE_FILE, &n, false);
+    if (!b) return -1;
+    int mode = -1;
+    if (n >= 8 && !memcmp(b, "autoboot", 8)) mode = OPENPAK_BOOT_AUTOBOOT;
+    else if (n >= 6 && !memcmp(b, "launch", 6)) mode = OPENPAK_BOOT_LAUNCH_ONLY;
+    else if (n >= 4 && !memcmp(b, "more", 4)) mode = OPENPAK_BOOT_MORE_CONFIGS;
+    free(b);
+    return mode;
+}
+
 #define KSP_LOG_SIZE 16384
 static void ksp_describe(char *log,const char *file,const uint8_t *a,size_t an,const uint8_t *b,size_t bn) {
     size_t at=strlen(log);
@@ -741,29 +767,6 @@ static void ksp_describe(char *log,const char *file,const uint8_t *a,size_t an,c
     at+=snprintf(log+at,KSP_LOG_SIZE-at,"%s:\n",file);
     size_t w=openpak_ksp_describe(a,an,b,bn,log+at,KSP_LOG_SIZE-at);
     if(!w)snprintf(log+at,KSP_LOG_SIZE-at,"  (no change)\n");
-}
-static bool ksp_asks(const uint8_t *s,size_t n) {   // a kip1patch= line naming openpak_ksp
-    size_t k=strlen(OPENPAK_KSP_PATCH);
-    if(n<=10 || memcmp(s,"kip1patch=",10))return false;
-    for(size_t i=10;i+k<=n;++i) if(!strncasecmp((const char *)s+i,OPENPAK_KSP_PATCH,k))return true;
-    return false;
-}
-// The launch entries of hekate_ipl.ini that ask for openpak_ksp, by their [section] line.
-static void ksp_entries(char *log,const uint8_t *b,size_t n) {
-    size_t at=strlen(log),head=0,head_len=0;
-    int found=0;
-    for(size_t i=0;i<n;) {
-        const uint8_t *nl=memchr(b+i,'\n',n-i);
-        size_t e=nl?(size_t)(nl-b):n,end=e;
-        if(end>i && b[end-1]=='\r')--end;
-        if(end>i && b[i]=='[') { head=i;head_len=end-i; }
-        else if(head_len && ksp_asks(b+i,end-i)) {
-            at+=snprintf(log+at,KSP_LOG_SIZE-at,"%s%.*s",found++?", ":"boot entries asking for " OPENPAK_KSP_PATCH ": ",(int)head_len,(const char *)b+head);
-            if(at>=KSP_LOG_SIZE)return;
-        }
-        i=e+1;
-    }
-    snprintf(log+at,KSP_LOG_SIZE-at,"%s\n",found?"":"boot entries asking for " OPENPAK_KSP_PATCH ": none");
 }
 // The log gets the reason; in a dry run the screen only says it was one and where the log is.
 static void ksp_finish(char *log,const char *dry) {
@@ -774,16 +777,16 @@ static void ksp_finish(char *log,const char *dry) {
     if(dry && strcmp(ksp_note,KSP_DRY_NOTE))snprintf(ksp_note,sizeof(ksp_note),KSP_DRY_STOPPED);
 }
 
-// Enable: patches.ini gets the two [FS:…] sections, *boot (the managed hekate_ipl.ini about to be
-// written) the request. True when both are so.
-static bool ksp_install(uint8_t **boot,size_t *boot_size) {
+// Enable: patches.ini gets OpenPak's [FS:…] sections. Returns true when patches.ini is active
+// and boot entries may request kip1patch=openpak_ksp.
+static bool ksp_install(const char *boot_entry_name) {
     char fw[32]="";firmware(fw,sizeof(fw));
     char *log=calloc(1,KSP_LOG_SIZE);if(!log) { snprintf(ksp_note,sizeof(ksp_note),"Save Data Cloud: out of memory.");return false; }
     const char *dry=ksp_dry();
     bool ok=false;
     int emummc=on_emummc();
-    size_t en=0,pn=0,nn=0,bn=0,rmod_n=0;
-    uint8_t *emu=read_file(EMUMMC_INI,&en,false),*patches=NULL,*new_patches=NULL,*new_boot=NULL,*retail_mod=NULL;
+    size_t en=0,pn=0,nn=0,rmod_n=0;
+    uint8_t *emu=read_file(EMUMMC_INI,&en,false),*patches=NULL,*new_patches=NULL,*retail_mod=NULL;
     bool emu_enabled=openpak_ksp_emummc_enabled(emu,en);
     ksp_dry_header(log,KSP_LOG_SIZE,"enable",dry);
     size_t at=strlen(log);
@@ -794,12 +797,6 @@ static bool ksp_install(uint8_t **boot,size_t *boot_size) {
         goto done;
     }
     if(emummc<0) { snprintf(ksp_note,sizeof(ksp_note),"Save Data Cloud not set up: could not tell emuMMC from sysMMC.");goto done; }
-    int r=openpak_ksp_boot_build(*boot,*boot_size,true,emummc,emu_enabled,&new_boot,&bn);
-    if(r<0) {
-        snprintf(ksp_note,sizeof(ksp_note),r==-2?"Save Data Cloud: out of memory.":
-                 "Save Data Cloud not set up: no hekate entry boots this %s through Atmosphere.",emummc?"emuMMC":"sysMMC");
-        goto done;
-    }
     if(!recover_file(PATCHES)) { snprintf(ksp_note,sizeof(ksp_note),"Save Data Cloud not set up: could not recover patches.ini.");goto done; }
     bool present=exists(PATCHES);
     patches=present?read_file(PATCHES,&pn,false):NULL;
@@ -845,8 +842,12 @@ static bool ksp_install(uint8_t **boot,size_t *boot_size) {
         goto done;
     }
     ksp_describe(log,"bootloader/patches.ini",patches,pn,p?new_patches:patches,p?nn:pn);
-    ksp_describe(log,"bootloader/hekate_ipl.ini",*boot,*boot_size,r?new_boot:*boot,r?bn:*boot_size);
-    ksp_entries(log,r?new_boot:*boot,r?bn:*boot_size);
+    at=strlen(log);
+    if(at+160<KSP_LOG_SIZE) {
+        snprintf(log+at,KSP_LOG_SIZE-at,
+                 "boot entry request:\n  + kip1patch=" OPENPAK_KSP_PATCH "\nboot entries asking for " OPENPAK_KSP_PATCH ": %s\n",
+                 boot_entry_name?boot_entry_name:(emummc?"[OpenPak (emuMMC)]":"[OpenPak (sysMMC)]"));
+    }
     if(dry) { snprintf(ksp_note,sizeof(ksp_note),KSP_DRY_NOTE);goto done; }
     if(p) {
         // The file as it was before this edit; no file: deleting ours later deletes the file.
@@ -857,19 +858,18 @@ static bool ksp_install(uint8_t **boot,size_t *boot_size) {
             snprintf(ksp_note,sizeof(ksp_note),"Save Data Cloud not set up: could not write bootloader/patches.ini.");goto done;
         }
     }
-    if(r) { free(*boot);*boot=new_boot;*boot_size=bn;new_boot=NULL; }
     ok=true;
 done:
     ksp_finish(log,dry);
-    free(emu);free(patches);free(new_patches);free(new_boot);free(retail_mod);
+    free(emu);free(patches);free(new_patches);free(retail_mod);
     return ok;
 }
 
-// Nintendo: OpenPak's sections leave patches.ini, once hekate_ipl.ini no longer asks for them.
+// Nintendo: OpenPak's sections leave patches.ini, once neither hekate_ipl.ini nor openpak.ini asks for them.
 static void ksp_remove(void) {
     if(!recover_file(PATCHES)) { snprintf(ksp_note,sizeof(ksp_note),"Save Data Cloud: could not recover patches.ini.");return; }
-    size_t pn=0,nn=0,bn=0,xn=0;
-    uint8_t *patches=read_file(PATCHES,&pn,false),*new_patches=NULL,*boot=NULL,*x=NULL;
+    size_t pn=0,nn=0,bn=0,on=0,xn=0;
+    uint8_t *patches=read_file(PATCHES,&pn,false),*new_patches=NULL,*boot=NULL,*oini=NULL,*x=NULL;
     int p=patches?openpak_ksp_patches_build(patches,pn,false,NULL,&new_patches,&nn):0;
     if(!p) { free(patches);if(!exists(PATCHES))erase(KSP_ABSENT);return; }   // nothing of ours there
     char *log=calloc(1,KSP_LOG_SIZE);
@@ -886,6 +886,12 @@ static void ksp_remove(void) {
         snprintf(ksp_note,sizeof(ksp_note),"Save Data Cloud kept: bootloader/hekate_ipl.ini still asks for " OPENPAK_KSP_PATCH ".");
         goto done;
     }
+    free(x);x=NULL;xn=0;
+    oini=read_file(OPENPAK_INI,&on,false);
+    if(oini && openpak_ksp_boot_build(oini,on,false,false,false,&x,&xn)!=0) {
+        snprintf(ksp_note,sizeof(ksp_note),"Save Data Cloud kept: bootloader/ini/openpak.ini still asks for " OPENPAK_KSP_PATCH ".");
+        goto done;
+    }
     if(dry) { snprintf(ksp_note,sizeof(ksp_note),KSP_DRY_NOTE);goto done; }
     if(!write_file(KSP_PREVIOUS,patches,pn) ||
        !(nn==0 && exists(KSP_ABSENT)?erase(PATCHES):replace_file(PATCHES,new_patches,nn))) {
@@ -895,7 +901,7 @@ static void ksp_remove(void) {
     erase(KSP_ABSENT);
 done:
     ksp_finish(log,dry);
-    free(patches);free(new_patches);free(boot);free(x);
+    free(patches);free(new_patches);free(boot);free(oini);free(x);
 }
 
 // A package an earlier OpenPak build wrote from this same official package: rebuilding it with
@@ -1008,70 +1014,496 @@ void openpak_custom_home_detect(openpak_home_info *out) {
     }
 }
 
-// Hekate rewrites the leading [config] block when saving menu preferences.
-// Keep that block verbatim only when all launch entries still match a snapshot.
-static size_t menu_end(const uint8_t *s,size_t n) {
-    if(n<9 || n>65536 || memchr(s,0,n) || memcmp(s,"[config]",8))return 0;
-    size_t i=8;
-    if(s[i]=='\r')++i;
-    if(i==n || s[i++]!='\n')return 0;
-    while(i<n) {
-        if(s[i]=='[')return i;
-        size_t start=i;
-        while(i<n && s[i]!='\n')++i;
-        // Only ordinary menu settings, comments and blank lines.
-        size_t k=start;
-        while(k<i && (s[k]==' ' || s[k]=='\t'))++k;
-        if(k<i && s[k]!='#' && s[k]!=';' && s[k]!='\r') {
-            size_t key=k;
-            while(k<i && ((s[k]>='a' && s[k]<='z') || (s[k]>='0' && s[k]<='9') || s[k]=='_'))++k;
-            if(k==key || k==i || s[k]!='=')return 0;
-        }
-        if(i<n)++i;
-    }
-    return 0;
+// Append-only Hekate configuration helpers.
+// OpenPak never modifies any user launch entry in /bootloader/hekate_ipl.ini: it either leaves
+// hekate_ipl.ini completely untouched (OPENPAK_BOOT_MORE_CONFIGS) or manages only its own
+// "# OpenPak start" ... "# OpenPak end" block (plus [config] autoboot when requested), while
+// always keeping /bootloader/ini/openpak.ini up to date.
+static bool hekate_text_ok(const uint8_t *s, size_t n) {
+    return n <= 65536 && (!n || !memchr(s, 0, n));
 }
 
-static bool same_entries(const uint8_t *a,size_t an,const uint8_t *b,size_t bn) {
-    size_t x=menu_end(a,an),y=menu_end(b,bn);
-    return x && y && an-x==bn-y && !memcmp(a+x,b+y,an-x);
+static const char *hekate_eol(const uint8_t *s, size_t n) {
+    const uint8_t *nl = n ? memchr(s, '\n', n) : NULL;
+    return nl && nl > s && nl[-1] == '\r' ? "\r\n" : "\n";
 }
 
-// Derive the Nintendo configuration in memory. Never rewrite the first backup.
-static uint8_t *boot_baseline(size_t *size) {
-    size_t n=0,on=0,mn=0;
-    uint8_t *live=read_file(BOOT,&n,false);
-    if(!live)return NULL;
-    if(!exists(STATE "/boot.original")) {
-        if(exists(STATE "/boot.managed") || exists(STATE "/boot.absent")) { free(live);return NULL; }
-        *size=n;return live;
-    }
-    uint8_t *orig=read_file(STATE "/boot.original",&on,false);
-    if(!orig || !on || on>65536 || memchr(orig,0,on)) { free(orig);free(live);return NULL; }
-    if((n==on && !memcmp(live,orig,n)) || same_entries(live,n,orig,on)) {
-        free(orig);*size=n;return live;
-    }
-    uint8_t *managed=read_file(STATE "/boot.managed",&mn,false);
-    uint8_t *result=NULL;
-    if(managed && same_entries(live,n,managed,mn)) {
-        size_t x=menu_end(live,n),y=menu_end(orig,on);
-        if(y && x+on-y<=65536 && (result=malloc(x+on-y))) {
-            memcpy(result,live,x);memcpy(result+x,orig+y,on-y);*size=x+on-y;
+static bool hekate_line_eq(const uint8_t *s, size_t at, size_t end, const char *lit) {
+    while (end > at && s[end - 1] == '\r') --end;
+    size_t len = strlen(lit);
+    return end - at == len && !memcmp(s + at, lit, len);
+}
+
+static bool hekate_is_config(const uint8_t *s, size_t at, size_t end) {
+    while (end > at && s[end - 1] == '\r') --end;
+    return end - at == 8 && !strncasecmp((const char *)s + at, "[config]", 8);
+}
+
+static bool hekate_kv(const uint8_t *s, size_t at, size_t end, const char *key,
+                      size_t *val, size_t *val_end) {
+    while (end > at && s[end - 1] == '\r') --end;
+    size_t kl = strlen(key);
+    while (at < end && (s[at] == ' ' || s[at] == '\t')) ++at;
+    if (end - at <= kl || strncasecmp((const char *)s + at, key, kl) != 0) return false;
+    at += kl;
+    while (at < end && (s[at] == ' ' || s[at] == '\t')) ++at;
+    if (at == end || s[at++] != '=') return false;
+    while (at < end && (s[at] == ' ' || s[at] == '\t')) ++at;
+    while (end > at && (s[end - 1] == ' ' || s[end - 1] == '\t')) --end;
+    *val = at;
+    *val_end = end;
+    return true;
+}
+
+static int hekate_parse_int(const uint8_t *s, size_t at, size_t end) {
+    char tmp[24];
+    size_t len = end - at;
+    if (len >= sizeof(tmp)) len = sizeof(tmp) - 1;
+    memcpy(tmp, s + at, len);
+    tmp[len] = '\0';
+    return (int)strtol(tmp, NULL, 10);
+}
+
+static bool hekate_read_autoboot(const uint8_t *s, size_t n, int *ab, int *abl,
+                                 bool *has_ab, bool *has_abl) {
+    *ab = 0; *abl = 0;
+    if (has_ab) *has_ab = false;
+    if (has_abl) *has_abl = false;
+    bool in_cfg = false, seen_cfg = false;
+    for (size_t i = 0; i < n;) {
+        size_t e = i;
+        while (e < n && s[e] != '\n') ++e;
+        size_t next = e < n ? e + 1 : e;
+        if (e > i && s[i] == '[') {
+            in_cfg = hekate_is_config(s, i, e);
+            if (in_cfg) seen_cfg = true;
+        } else if (in_cfg) {
+            size_t v, ve;
+            if (hekate_kv(s, i, e, "autoboot", &v, &ve)) {
+                *ab = hekate_parse_int(s, v, ve);
+                if (has_ab) *has_ab = true;
+            } else if (hekate_kv(s, i, e, "autoboot_list", &v, &ve)) {
+                *abl = hekate_parse_int(s, v, ve);
+                if (has_abl) *has_abl = true;
+            }
         }
-    } else if(managed && n==mn && !memcmp(live,managed,n)) {
-        result=orig;orig=NULL;*size=on;
+        i = next;
     }
-    free(managed);free(orig);free(live);return result;
+    return seen_cfg;
+}
+
+int openpak_hekate_autoboot_status(void) {
+    size_t n = 0;
+    uint8_t *b = read_file(BOOT, &n, false);
+    if (!b) return -1;
+    if (!hekate_text_ok(b, n)) { free(b); return -1; }
+    int ab = 0, abl = 0;
+    hekate_read_autoboot(b, n, &ab, &abl, NULL, NULL);
+    free(b);
+    return ab > 0 ? 1 : 0;
+}
+
+static int hekate_count_entries(const uint8_t *s, size_t n) {
+    int count = 0;
+    for (size_t i = 0; i < n;) {
+        size_t e = i;
+        while (e < n && s[e] != '\n') ++e;
+        size_t te = e;
+        while (te > i && s[te - 1] == '\r') --te;
+        if (te - i >= 2 && s[i] == '[' && s[te - 1] == ']' && !hekate_is_config(s, i, e)) {
+            ++count;
+        }
+        i = e < n ? e + 1 : e;
+    }
+    return count;
+}
+
+static bool hekate_has_manual_hoc_kip(const uint8_t *s, size_t n) {
+    for (size_t i = 0; i < n;) {
+        size_t e = i;
+        while (e < n && s[e] != '\n') ++e;
+        size_t v, ve;
+        if (hekate_kv(s, i, e, "kip1", &v, &ve)) {
+            if (v < ve && s[v] == '/') ++v;
+            const char *p = "atmosphere/kips/hoc.kip";
+            if (ve - v >= strlen(p) && !strncasecmp((const char *)s + v, p, strlen(p))) return true;
+        }
+        i = e < n ? e + 1 : e;
+    }
+    return false;
+}
+
+// Strip any "# OpenPak start" ... "# OpenPak end" block (plus one blank line before it if at EOF).
+static uint8_t *hekate_strip_openpak_block(const uint8_t *s, size_t n, size_t *out_n, bool *removed) {
+    if (removed) *removed = false;
+    uint8_t *out = malloc(n + 1);
+    if (!out) return NULL;
+    size_t used = 0;
+    bool in_block = false;
+    size_t prev_line_start = 0, prev_line_len = 0;
+    bool prev_was_blank = false;
+    for (size_t i = 0; i < n;) {
+        size_t e = i;
+        while (e < n && s[e] != '\n') ++e;
+        size_t next = e < n ? e + 1 : e;
+        if (!in_block && hekate_line_eq(s, i, e, OPENPAK_BOOT_BEGIN)) {
+            in_block = true;
+            if (removed) *removed = true;
+            if (prev_was_blank && prev_line_start + prev_line_len == used) {
+                used = prev_line_start;
+            }
+            prev_was_blank = false;
+            i = next;
+            continue;
+        }
+        if (in_block) {
+            if (hekate_line_eq(s, i, e, OPENPAK_BOOT_END)) in_block = false;
+            i = next;
+            continue;
+        }
+        size_t te = e;
+        while (te > i && s[te - 1] == '\r') --te;
+        prev_was_blank = (te == i);
+        prev_line_start = used;
+        prev_line_len = next - i;
+        memcpy(out + used, s + i, next - i);
+        used += next - i;
+        i = next;
+    }
+    out[used] = '\0';
+    *out_n = used;
+    return out;
+}
+
+// Surgically undo legacy <= v0.6.3 in-place edits (package3-openpak -> package3, hoc/boot/*,
+// openpak_ksp) while preserving every other line the user added or changed.
+static uint8_t *hekate_strip_legacy_edits(const uint8_t *s, size_t n, size_t *out_n, bool *changed) {
+    static const char suffix[] = "-openpak";
+    static const char hoc_val[] = "switch/openpak/system/hoc/boot/*";
+    if (changed) *changed = false;
+    uint8_t *out = malloc(n + 16);
+    if (!out) return NULL;
+    size_t used = 0;
+    for (size_t i = 0; i < n;) {
+        size_t e = i;
+        while (e < n && s[e] != '\n') ++e;
+        size_t next = e < n ? e + 1 : e;
+        size_t v, ve;
+        if (hekate_kv(s, i, e, "kip1", &v, &ve) &&
+            ve - v == strlen(hoc_val) && !strncasecmp((const char *)s + v, hoc_val, ve - v)) {
+            if (changed) *changed = true;
+            i = next;
+            continue;
+        }
+        if ((hekate_kv(s, i, e, "pkg3", &v, &ve) || hekate_kv(s, i, e, "fss0", &v, &ve)) &&
+            boot_package_path(s + v, ve - v, true)) {
+            size_t cut = ve - strlen(suffix);
+            memcpy(out + used, s + i, cut - i); used += cut - i;
+            memcpy(out + used, s + ve, next - ve); used += next - ve;
+            if (changed) *changed = true;
+            i = next;
+            continue;
+        }
+        if (hekate_kv(s, i, e, "kip1patch", &v, &ve)) {
+            bool has_ksp = false;
+            char kept[512];
+            size_t kl = 0;
+            for (size_t a = v; a <= ve;) {
+                size_t b = a;
+                while (b < ve && s[b] != ',') ++b;
+                size_t ts = a, te = b;
+                while (ts < te && (s[ts] == ' ' || s[ts] == '\t')) ++ts;
+                while (te > ts && (s[te - 1] == ' ' || s[te - 1] == '\t')) --te;
+                if (te - ts == strlen(OPENPAK_KSP_PATCH) &&
+                    !strncasecmp((const char *)s + ts, OPENPAK_KSP_PATCH, te - ts)) {
+                    has_ksp = true;
+                } else if (te > ts && kl + (te - ts) + 2 < sizeof(kept)) {
+                    if (kl) kept[kl++] = ',';
+                    memcpy(kept + kl, s + ts, te - ts);
+                    kl += te - ts;
+                }
+                a = b + 1;
+            }
+            if (has_ksp) {
+                if (changed) *changed = true;
+                if (kl > 0) {
+                    const char *eol = (e > i && s[e - 1] == '\r') ? "\r\n" : (e < n ? "\n" : "");
+                    memcpy(out + used, "kip1patch=", 10); used += 10;
+                    memcpy(out + used, kept, kl); used += kl;
+                    memcpy(out + used, eol, strlen(eol)); used += strlen(eol);
+                }
+                i = next;
+                continue;
+            }
+        }
+        memcpy(out + used, s + i, next - i);
+        used += next - i;
+        i = next;
+    }
+    out[used] = '\0';
+    *out_n = used;
+    return out;
+}
+
+static uint8_t *hekate_set_autoboot(const uint8_t *s, size_t n, int want_ab, int want_abl,
+                                    bool force_list_key, size_t *out_n) {
+    const char *eol = hekate_eol(s, n);
+    size_t el = strlen(eol);
+    int cur_ab = 0, cur_abl = 0;
+    bool has_ab = false, has_abl = false;
+    bool has_cfg = hekate_read_autoboot(s, n, &cur_ab, &cur_abl, &has_ab, &has_abl);
+    bool write_list = force_list_key || has_abl || want_abl != 0;
+
+    uint8_t *out = malloc(n + 256);
+    if (!out) return NULL;
+    size_t used = 0;
+
+    if (!has_cfg) {
+        int hdr = snprintf((char *)out, 256,
+                           "[config]%sautoboot=%d%sautoboot_list=%d%sbootwait=3%sbacklight=100%s"
+                           "autohosoff=0%sautonogc=1%supdater2p=0%s%s",
+                           eol, want_ab, eol, want_abl, eol, eol, eol, eol, eol, eol, n ? eol : "");
+        if (hdr < 0) { free(out); return NULL; }
+        used = (size_t)hdr;
+        if (n) { memcpy(out + used, s, n); used += n; }
+        out[used] = '\0';
+        *out_n = used;
+        return out;
+    }
+
+    bool in_cfg = false, done_ab = false, done_abl = false;
+    for (size_t i = 0; i < n;) {
+        size_t e = i;
+        while (e < n && s[e] != '\n') ++e;
+        size_t next = e < n ? e + 1 : e;
+        if (e > i && s[i] == '[') {
+            in_cfg = hekate_is_config(s, i, e);
+            memcpy(out + used, s + i, next - i); used += next - i;
+            if (in_cfg) {
+                if (next == e) { memcpy(out + used, eol, el); used += el; }
+                if (!has_ab) {
+                    used += (size_t)snprintf((char *)out + used, 64, "autoboot=%d%s", want_ab, eol);
+                    done_ab = true;
+                }
+                if (write_list && !has_abl) {
+                    used += (size_t)snprintf((char *)out + used, 64, "autoboot_list=%d%s", want_abl, eol);
+                    done_abl = true;
+                }
+            }
+            i = next;
+            continue;
+        }
+        size_t v, ve;
+        if (in_cfg && !done_ab && hekate_kv(s, i, e, "autoboot", &v, &ve)) {
+            used += (size_t)snprintf((char *)out + used, 64, "autoboot=%d%s", want_ab,
+                                     (next > e) ? eol : "");
+            done_ab = true;
+            i = next;
+            continue;
+        }
+        if (in_cfg && write_list && !done_abl && hekate_kv(s, i, e, "autoboot_list", &v, &ve)) {
+            used += (size_t)snprintf((char *)out + used, 64, "autoboot_list=%d%s", want_abl,
+                                     (next > e) ? eol : "");
+            done_abl = true;
+            i = next;
+            continue;
+        }
+        memcpy(out + used, s + i, next - i);
+        used += next - i;
+        i = next;
+    }
+    out[used] = '\0';
+    *out_n = used;
+    return out;
+}
+
+static size_t hekate_format_entry(char *dst, size_t cap, bool is_emu, bool add_ksp,
+                                  bool add_hoc, bool has_icon, const char *eol) {
+    return (size_t)snprintf(dst, cap,
+        "[%s]%spkg3=atmosphere/package3-openpak%s%s%s%s%s%s%s%s%s",
+        is_emu ? "OpenPak (emuMMC)" : "OpenPak (sysMMC)", eol,
+        eol,
+        is_emu ? "emummcforce=1" : "emummc_force_disable=1", eol,
+        add_ksp ? "kip1patch=" OPENPAK_KSP_PATCH : "", add_ksp ? eol : "",
+        add_hoc ? "kip1=switch/openpak/system/hoc/boot/*" : "", add_hoc ? eol : "",
+        has_icon ? "icon=bootloader/res/icon_switch.bmp" : "", has_icon ? eol : "");
+}
+
+// Always write /bootloader/ini/openpak.ini (Hekate More configs).
+// On enable, attaches kip1patch=openpak_ksp and HOC kip1= for the active MMC; on Nintendo restore
+// (want_ksp=false, want_hoc=false), strips both while keeping plain bootstrap entries.
+static bool openpak_ini_write(int running_emu, bool want_ksp, bool want_hoc) {
+    char buf[1024];
+    bool has_icon = exists("/bootloader/res/icon_switch.bmp");
+    bool emu_first = (running_emu != 0);
+    size_t pos = (size_t)snprintf(buf, sizeof(buf),
+        "; Managed by OpenPak Switch Patcher — Hekate More configs entries.\n");
+    for (int pass = 0; pass < 2; ++pass) {
+        bool is_emu = (pass == 0) ? emu_first : !emu_first;
+        bool match_active = (running_emu >= 0) && ((running_emu == 1) == is_emu);
+        pos += hekate_format_entry(buf + pos, sizeof(buf) - pos, is_emu,
+                                   want_ksp && match_active, want_hoc && match_active,
+                                   has_icon, "\n");
+        if (pass == 0 && pos + 2 < sizeof(buf)) buf[pos++] = '\n';
+    }
+    return replace_file(OPENPAK_INI, buf, pos);
+}
+
+static bool hekate_apply_launch(int running_emu, bool want_ksp, bool want_hoc,
+                                bool set_autoboot, char *err, int errlen) {
+    bool had_boot = exists(BOOT);
+    size_t n = 0;
+    uint8_t *live = had_boot ? read_file(BOOT, &n, false) : NULL;
+    if (had_boot && (!live || !hekate_text_ok(live, n))) {
+        free(live);
+        snprintf(g_boot_note, sizeof(g_boot_note),
+                 "hekate_ipl.ini was left untouched (unreadable or over 64 KiB). Start OpenPak from Hekate -> More configs -> OpenPak.");
+        return true;
+    }
+
+    const char *eol = live ? hekate_eol(live, n) : "\n";
+    size_t el = strlen(eol);
+    uint8_t *work = NULL;
+    size_t wn = 0;
+
+    if (!live) {
+        static const char default_cfg[] =
+            "[config]\nautoboot=0\nautoboot_list=0\nbootwait=3\nbacklight=100\n"
+            "autohosoff=0\nautonogc=1\nupdater2p=0\n";
+        wn = sizeof(default_cfg) - 1;
+        work = malloc(wn + 1);
+        if (!work) { snprintf(err, errlen, "Out of memory"); return false; }
+        memcpy(work, default_cfg, wn + 1);
+    } else {
+        work = hekate_strip_openpak_block(live, n, &wn, NULL);
+        free(live);
+        if (!work) { snprintf(err, errlen, "Out of memory"); return false; }
+        if (exists(STATE "/boot.original") || exists(STATE "/boot.managed")) {
+            bool legacy_changed = false;
+            size_t ln = 0;
+            uint8_t *cleaned = hekate_strip_legacy_edits(work, wn, &ln, &legacy_changed);
+            if (!cleaned) { free(work); snprintf(err, errlen, "Out of memory"); return false; }
+            free(work);
+            work = cleaned;
+            wn = ln;
+            erase(STATE "/boot.original");
+            erase(STATE "/boot.managed");
+            erase(STATE "/boot.absent");
+        }
+    }
+
+    // Decide which entries go into our appended block.
+    bool add_emu = false, add_sys = false;
+    if (g_boot_mmc == 1) add_emu = true;
+    else if (g_boot_mmc == 2) add_sys = true;
+    else if (g_boot_mmc == 0) { add_emu = true; add_sys = true; }
+    else {
+        if (running_emu == 0) add_sys = true;
+        else if (running_emu == 1) add_emu = true;
+        else if (openpak_emummc_configured()) add_emu = true;
+        else add_sys = true;
+    }
+
+    int existing_entries = hekate_count_entries(work, wn);
+    int openpak_index = existing_entries + 1;
+
+    // Handle [config] autoboot / autoboot_list.
+    if (set_autoboot) {
+        if (!exists(AUTOBOOT_ORIG)) {
+            int orig_ab = 0, orig_abl = 0;
+            hekate_read_autoboot(work, wn, &orig_ab, &orig_abl, NULL, NULL);
+            char saved[48];
+            int sl = snprintf(saved, sizeof(saved), "%d %d\n", orig_ab, orig_abl);
+            if (sl > 0) write_file(AUTOBOOT_ORIG, saved, (size_t)sl);
+        }
+        size_t an = 0;
+        uint8_t *with_ab = hekate_set_autoboot(work, wn, openpak_index, 0, false, &an);
+        if (!with_ab) { free(work); snprintf(err, errlen, "Out of memory"); return false; }
+        free(work);
+        work = with_ab;
+        wn = an;
+    } else if (exists(AUTOBOOT_ORIG)) {
+        size_t sn = 0;
+        uint8_t *sb = read_file(AUTOBOOT_ORIG, &sn, false);
+        int orig_ab = 0, orig_abl = 0;
+        if (sb && sn < 48) {
+            char tmp[48];
+            memcpy(tmp, sb, sn); tmp[sn] = '\0';
+            sscanf(tmp, "%d %d", &orig_ab, &orig_abl);
+        }
+        free(sb);
+        size_t an = 0;
+        uint8_t *restored_ab = hekate_set_autoboot(work, wn, orig_ab, orig_abl, orig_abl != 0, &an);
+        if (restored_ab) { free(work); work = restored_ab; wn = an; }
+        erase(AUTOBOOT_ORIG);
+    }
+
+    // Build appended OpenPak block (active MMC first when Both is selected).
+    char block[1024];
+    size_t bp = 0;
+    bp += (size_t)snprintf(block + bp, sizeof(block) - bp, "%s%s", OPENPAK_BOOT_BEGIN, eol);
+    bool has_icon = exists("/bootloader/res/icon_switch.bmp");
+    bool emu_first = (running_emu != 0);
+    bool order[2] = { emu_first, !emu_first };
+    int written_entries = 0;
+    for (int i = 0; i < 2; ++i) {
+        bool is_emu = order[i];
+        if ((is_emu && !add_emu) || (!is_emu && !add_sys)) continue;
+        if (written_entries > 0) bp += (size_t)snprintf(block + bp, sizeof(block) - bp, "%s", eol);
+        bool match_active = (running_emu >= 0) && ((running_emu == 1) == is_emu);
+        bp += hekate_format_entry(block + bp, sizeof(block) - bp, is_emu,
+                                  want_ksp && match_active, want_hoc && match_active,
+                                  has_icon, eol);
+        ++written_entries;
+    }
+    bp += (size_t)snprintf(block + bp, sizeof(block) - bp, "%s%s", OPENPAK_BOOT_END, eol);
+
+    bool need_nl = wn > 0 && work[wn - 1] != '\n';
+    bool need_sep = wn > 0;
+    size_t total = wn + (need_nl ? el : 0) + (need_sep ? el : 0) + bp;
+    if (total > 65536) {
+        free(work);
+        snprintf(g_boot_note, sizeof(g_boot_note),
+                 "hekate_ipl.ini is too large to append (64 KiB limit); left untouched. Start OpenPak from Hekate -> More configs -> OpenPak.");
+        return true;
+    }
+
+    uint8_t *final = malloc(total);
+    if (!final) { free(work); snprintf(err, errlen, "Out of memory"); return false; }
+    size_t pos = 0;
+    if (wn) { memcpy(final + pos, work, wn); pos += wn; }
+    if (need_nl) { memcpy(final + pos, eol, el); pos += el; }
+    if (need_sep) { memcpy(final + pos, eol, el); pos += el; }
+    memcpy(final + pos, block, bp); pos += bp;
+    free(work);
+
+    bool ok = replace_file(BOOT, final, pos);
+    free(final);
+    if (!ok) {
+        snprintf(err, errlen, "Could not update /bootloader/hekate_ipl.ini.");
+        return false;
+    }
+    if (set_autoboot) {
+        snprintf(g_boot_note, sizeof(g_boot_note),
+                 "OpenPak was added to Hekate and set to start automatically. Hold Volume Down at startup to open Hekate's menu.");
+    } else {
+        snprintf(g_boot_note, sizeof(g_boot_note),
+                 "OpenPak was added to Hekate's Launch menu without changing your other buttons.");
+    }
+    return true;
 }
 
 bool openpak_system_install(char *err,int errlen) {
     ksp_note[0]='\0';
-    if(!recover_file(BOOT) || !recover_file(STORE) || !recover_file(OPENPAK_PACKAGE)) {
+    g_boot_note[0]='\0';
+    if((g_boot_mode != OPENPAK_BOOT_MORE_CONFIGS && !recover_file(BOOT)) ||
+       !recover_file(OPENPAK_INI) || !recover_file(STORE) || !recover_file(OPENPAK_PACKAGE)) {
         snprintf(err,errlen,"Could not recover interrupted system setup");return false;
     }
     bool ok=false;
-    uint8_t *base=NULL,*kip=NULL,*loader=NULL,*fusee=NULL,*previous=NULL,*source=NULL,*ca=NULL,*store=NULL,*boot=NULL,*new_boot=NULL;
-    size_t n=0,kn=0,ln=0,fn=0,sn=0,cn=0,outn=0,bn=0,new_bn=0;
+    uint8_t *base=NULL,*kip=NULL,*loader=NULL,*fusee=NULL,*previous=NULL,*source=NULL,*ca=NULL,*store=NULL;
+    size_t n=0,kn=0,ln=0,fn=0,sn=0,cn=0,outn=0;
+    char boot_err[256]="";
     const char *failure="Could not prepare system support";
     base=read_file(PACKAGE,&n,false);
     kip=read_file(ASSET "system/ams_mitm-1.12.3.kip",&kn,true);
@@ -1092,23 +1524,23 @@ bool openpak_system_install(char *err,int errlen) {
         else failure="Unknown /atmosphere/package3 on SD. Restore official Atmosphere 1.12.3 (5a18bc2f0).";
         goto done;
     }
-    failure="Missing /bootloader/hekate_ipl.ini. Set up a Hekate pkg3 or fss0 entry.";
-    if(!exists(BOOT))goto done;
-    failure="Hekate conflict. Compare hekate_ipl.ini with /switch/openpak/system/boot.original before retrying.";
-    boot=boot_baseline(&bn);
-    if(!boot)goto done;
-    failure="Check hekate_ipl.ini for pkg3=atmosphere/package3 or fss0=atmosphere/package3 (64 KiB max).";
-    if(!openpak_boot_build(boot,bn,&new_boot,&new_bn))goto done;
-    if(exists(HOC_ADD) || (exists(HOC_ON) && !exists(HOC_DROP))) {
-        uint8_t *with_hoc=NULL;
-        size_t hn=0,en=0;
-        int emummc=on_emummc();
-        uint8_t *emu=read_file(EMUMMC_INI,&en,false);
-        bool emu_enabled=openpak_ksp_emummc_enabled(emu,en);
-        free(emu);
-        failure="Check CFW boot entry. Remove manual kip1=atmosphere/kips/hoc.kip first.";
-        if(emummc<0 || openpak_hoc_boot_build(new_boot,new_bn,emummc==1,emu_enabled,&with_hoc,&hn)!=1)goto done;
-        free(new_boot);new_boot=with_hoc;new_bn=hn;
+    bool want_hoc = exists(HOC_ADD) || (exists(HOC_ON) && !exists(HOC_DROP));
+    int running_emu = on_emummc();
+    if (want_hoc) {
+        if (running_emu < 0) {
+            failure="Could not tell emuMMC from sysMMC. Check Atmosphere and retry.";
+            goto done;
+        }
+        if (g_boot_mode != OPENPAK_BOOT_MORE_CONFIGS && exists(BOOT)) {
+            size_t bn = 0;
+            uint8_t *b = read_file(BOOT, &bn, false);
+            bool bad_hoc = b && hekate_text_ok(b, bn) && hekate_has_manual_hoc_kip(b, bn);
+            free(b);
+            if (bad_hoc) {
+                failure="Check CFW boot entry. Remove manual kip1=atmosphere/kips/hoc.kip first.";
+                goto done;
+            }
+        }
     }
     failure="Another tool's certificate overlay is in place; it was left alone";
     if(!managed_or_original(STORE,STATE "/certificate.managed",STATE "/certificate.original",STATE "/certificate.absent")
@@ -1142,23 +1574,36 @@ bool openpak_system_install(char *err,int errlen) {
     if(!exists(STATE "/certificate.original") && !exists(STATE "/certificate.absent") &&
        exists(STORE) && openpak_store_file_is_ours() &&
        !write_file(STATE "/certificate.absent","",0))goto done;
-    if(!backup(BOOT,STATE "/boot.original",STATE "/boot.absent") ||
-       !backup(STORE,STATE "/certificate.original",STATE "/certificate.absent"))goto done;
+    if(!backup(STORE,STATE "/certificate.original",STATE "/certificate.absent"))goto done;
     // Never fails the switch: without it only Save Data Cloud is missing, and ksp_note says why.
-    ksp_install(&new_boot,&new_bn);
+    // patches.ini is always written BEFORE any boot entry asks for kip1patch=openpak_ksp.
+    bool ksp_active = ksp_install(running_emu == 0 ? "[OpenPak (sysMMC)]" : "[OpenPak (emuMMC)]");
     failure="Could not save OpenPak boot package";
     if(!replace_file(OPENPAK_PACKAGE,base,n))goto done;
     failure="Could not record system setup";
-    if(!write_file(STATE "/boot.managed",new_boot,new_bn) || !write_file(STATE "/certificate.managed",store,outn))goto done;
+    if(!write_file(STATE "/certificate.managed",store,outn))goto done;
     failure="Could not save the certificate overlay";
     if(!replace_file(STORE,store,outn) || !erase(CACHE))goto done;
-    failure="Could not select the OpenPak boot package";
-    if(!replace_file(BOOT,new_boot,new_bn)) {
+    failure="Could not write /bootloader/ini/openpak.ini";
+    if(!openpak_ini_write(running_emu, ksp_active, want_hoc)) {
         restore(STORE,STATE "/certificate.original",STATE "/certificate.absent");goto done;
+    }
+    if (g_boot_mode == OPENPAK_BOOT_MORE_CONFIGS) {
+        write_file(BOOT_MODE_FILE, "more\n", 5);
+        snprintf(g_boot_note, sizeof(g_boot_note),
+                 "Your main Hekate menu was left untouched. Start OpenPak from Hekate -> More configs -> OpenPak.");
+    } else {
+        bool set_ab = (g_boot_mode == OPENPAK_BOOT_AUTOBOOT);
+        if (!hekate_apply_launch(running_emu, ksp_active, want_hoc, set_ab, boot_err, sizeof(boot_err))) {
+            restore(STORE,STATE "/certificate.original",STATE "/certificate.absent");
+            failure = boot_err[0] ? boot_err : "Could not update Hekate configuration";
+            goto done;
+        }
+        write_file(BOOT_MODE_FILE, set_ab ? "autoboot\n" : "launch\n", set_ab ? 9 : 7);
     }
     ok=true;
 done:
-    free(base);free(kip);free(loader);free(fusee);free(previous);free(source);free(ca);free(store);free(boot);free(new_boot);
+    free(base);free(kip);free(loader);free(fusee);free(previous);free(source);free(ca);free(store);
     if(!ok)snprintf(err,errlen,"%s",failure);
     return ok;
 }
@@ -1401,34 +1846,73 @@ static bool managed_or_original(const char *p,const char *managed,const char *or
     bool ok=same_file(managed,b,n)||same_file(original,b,n);free(b);return ok;
 }
 static bool system_remove(char *err,int errlen) {
-    if(!recover_file(BOOT) || !recover_file(STORE)) {
+    g_boot_note[0]='\0';
+    if(!recover_file(BOOT) || !recover_file(OPENPAK_INI) || !recover_file(STORE)) {
         snprintf(err,errlen,"Could not recover interrupted system setup");return false;
     }
     if(!exists(STATE "/boot.original") && !exists(STATE "/boot.managed") && !exists(STATE "/boot.absent") &&
+       !exists(BOOT_MODE_FILE) && !exists(AUTOBOOT_ORIG) &&
        !exists(STATE "/certificate.original") && !exists(STATE "/certificate.absent") &&
-       !exists(CLIENT_CERT_LIVE) && !exists(CLIENT_KEY_LIVE) && !exists(QLAUNCH_BRAND_LIVE))return true;
+       !exists(CLIENT_CERT_LIVE) && !exists(CLIENT_KEY_LIVE) && !exists(QLAUNCH_BRAND_LIVE)) {
+        // Still strip KSP/HOC flags from openpak.ini if present.
+        if(exists(OPENPAK_INI)) openpak_ini_write(on_emummc(), false, false);
+        return true;
+    }
     if(!managed_or_original(STORE,STATE "/certificate.managed",STATE "/certificate.original",STATE "/certificate.absent")
        && !openpak_store_file_is_ours()) {
         snprintf(err,errlen,"Certificate overlay changed. Back it up and undo the other tool's changes before retrying Nintendo.");return false;
     }
-    if(exists(STATE "/boot.original")) {
-        size_t n=0;
-        uint8_t *boot=boot_baseline(&n);
-        if(!boot) {
-            snprintf(err,errlen,"Hekate conflict. Back up hekate_ipl.ini and compare with /switch/openpak/system/boot.original.");return false;
+    // Strip KSP/HOC from /bootloader/ini/openpak.ini while keeping plain bootstrap entries.
+    if(exists(OPENPAK_INI) && !openpak_ini_write(on_emummc(), false, false)) {
+        snprintf(err,errlen,"Could not clean /bootloader/ini/openpak.ini.");return false;
+    }
+    // Clean /bootloader/hekate_ipl.ini: remove our appended block, restore saved Auto Boot,
+    // and surgically undo legacy <= v0.6.3 edits without ever failing on user additions.
+    if(exists(BOOT)) {
+        size_t n = 0;
+        uint8_t *live = read_file(BOOT, &n, false);
+        if(live && hekate_text_ok(live, n)) {
+            bool modified = false, block_removed = false, legacy_changed = false;
+            size_t wn = 0;
+            uint8_t *work = hekate_strip_openpak_block(live, n, &wn, &block_removed);
+            if(!work) { free(live); snprintf(err,errlen,"Out of memory");return false; }
+            modified |= block_removed;
+            if(exists(STATE "/boot.original") || exists(STATE "/boot.managed")) {
+                size_t ln = 0;
+                uint8_t *cleaned = hekate_strip_legacy_edits(work, wn, &ln, &legacy_changed);
+                if(!cleaned) { free(work);free(live);snprintf(err,errlen,"Out of memory");return false; }
+                free(work); work = cleaned; wn = ln;
+                modified |= legacy_changed;
+            }
+            if(exists(AUTOBOOT_ORIG)) {
+                size_t sn = 0;
+                uint8_t *sb = read_file(AUTOBOOT_ORIG, &sn, false);
+                int orig_ab = 0, orig_abl = 0;
+                if(sb && sn < 48) {
+                    char tmp[48];
+                    memcpy(tmp, sb, sn); tmp[sn] = '\0';
+                    sscanf(tmp, "%d %d", &orig_ab, &orig_abl);
+                }
+                free(sb);
+                size_t an = 0;
+                uint8_t *restored_ab = hekate_set_autoboot(work, wn, orig_ab, orig_abl, orig_abl != 0, &an);
+                if(restored_ab) { free(work); work = restored_ab; wn = an; modified = true; }
+            }
+            if(modified && !replace_file(BOOT, work, wn)) {
+                free(work); free(live);
+                snprintf(err,errlen,"Could not update hekate_ipl.ini. Backups kept.");return false;
+            }
+            free(work);
         }
-        bool restored=replace_file(BOOT,boot,n);
-        free(boot);
-        if(!restored) { snprintf(err,errlen,"Could not restore hekate_ipl.ini. Backups kept.");return false; }
-    } else if(exists(STATE "/boot.managed") || exists(STATE "/boot.absent")) {
-        snprintf(err,errlen,"Missing original Hekate configuration. Check /switch/openpak/system before retrying.");return false;
+        free(live);
     }
     if(!restore(STORE,STATE "/certificate.original",STATE "/certificate.absent") || !erase(CACHE)) {
         snprintf(err,errlen,"Could not restore system setup; originals kept");return false;
     }
     // Keep the now-inactive package: it may still be open by the current boot.
     // It is no longer selected and an identical file can be reused on re-enable.
-    const char *files[]={"boot.original","boot.absent","boot.managed","certificate.original","certificate.absent","certificate.managed"};
+    const char *files[]={"boot.original","boot.absent","boot.managed","boot.mode","autoboot.original",
+                         "certificate.original","certificate.absent","certificate.managed"};
     for(size_t i=0;i<sizeof(files)/sizeof(files[0]);++i) { char p[256];snprintf(p,sizeof(p),STATE "/%s",files[i]);if(!erase(p)) { snprintf(err,errlen,"Restored system; could not remove backup metadata");return false; } }
     if(!client_cert_remove()) { snprintf(err,errlen,"Restored system; could not remove fallback client certificate");return false; }
     if(!qlaunch_brand_remove()) { snprintf(err,errlen,"Restored system; could not remove HOME menu branding");return false; }
@@ -1437,6 +1921,8 @@ static bool system_remove(char *err,int errlen) {
         if(!openpak_exosphere_blank(true,err,errlen))return false;
         erase(STATE "/exosphere.previous");
     }
+    snprintf(g_boot_note, sizeof(g_boot_note),
+             "OpenPak was removed. Start your Switch from your regular Hekate menu.");
     return true;
 }
 bool openpak_system_remove(char *err,int errlen) {
@@ -1750,22 +2236,59 @@ SdCheck inspect_package(void) {
     return c;
 }
 
-SdCheck inspect_boot(void) {
-    SdCheck c={CHECK_FIX,"Hekate",BOOT,"Missing hekate_ipl.ini.",
-        "Use a standard Hekate entry with pkg3=atmosphere/package3 or fss0."};
-    if(!exists(BOOT))return c;
-    size_t n=0,outn=0;
-    uint8_t *src=boot_baseline(&n),*out=NULL;
-    if(!src) {
-        c.detail="Cannot reconcile boot entries with the saved configuration.";
-        c.advice="Back up this file. Compare /switch/openpak/system/boot.original.";
-    } else if(!openpak_boot_build(src,n,&out,&outn)) {
-        c.detail="No usable standard entry, invalid file or file over 64 KiB.";
-    } else {
-        c.level=CHECK_OK;c.detail="The patcher recognizes the saved launch configuration.";
-        c.advice="Keep your original backup. Boot only your intended CFW entry.";
+static bool mem_contains(const uint8_t *hay, size_t hn, const char *needle) {
+    size_t nl = strlen(needle);
+    if (!nl || hn < nl) return false;
+    for (size_t i = 0; i + nl <= hn; ++i) {
+        if (!memcmp(hay + i, needle, nl)) return true;
     }
-    free(src);free(out);return c;
+    return false;
+}
+
+SdCheck inspect_boot(void) {
+    SdCheck c={CHECK_INFO,"Hekate",BOOT,"No Hekate Launch menu or More configs entry found yet.",
+        "Switch Patcher can add an OpenPak Launch entry or set up Hekate More configs automatically."};
+    bool has_openpak_ini = false;
+    if(exists(OPENPAK_INI)) {
+        size_t on = 0;
+        uint8_t *ob = read_file(OPENPAK_INI, &on, false);
+        if(ob && hekate_text_ok(ob, on) && mem_contains(ob, on, "package3-openpak")) {
+            has_openpak_ini = true;
+        }
+        free(ob);
+    }
+    if(!exists(BOOT)) {
+        if(has_openpak_ini) {
+            c.level = CHECK_OK;
+            c.path = OPENPAK_INI;
+            c.detail = "OpenPak More configs entry is ready (hekate_ipl.ini not required).";
+            c.advice = "Start OpenPak from Hekate -> More configs -> OpenPak.";
+        }
+        return c;
+    }
+    size_t n = 0;
+    uint8_t *live = read_file(BOOT, &n, false);
+    if(!live || !hekate_text_ok(live, n)) {
+        free(live);
+        c.level = CHECK_FIX;
+        c.detail = "hekate_ipl.ini is unreadable, contains NUL bytes, or exceeds 64 KiB.";
+        c.advice = "Back up hekate_ipl.ini or choose More configs only in Switch Patcher.";
+        return c;
+    }
+    bool has_block = mem_contains(live, n, OPENPAK_BOOT_BEGIN);
+    free(live);
+    c.level = CHECK_OK;
+    if(has_block) {
+        c.detail = "OpenPak Launch entry is configured in hekate_ipl.ini.";
+        c.advice = "Your other Hekate entries stay untouched.";
+    } else if(has_openpak_ini) {
+        c.detail = "hekate_ipl.ini is untouched; OpenPak More configs entry is ready.";
+        c.advice = "Start OpenPak from Hekate -> More configs -> OpenPak, or add a Launch entry in Switch Patcher.";
+    } else {
+        c.detail = "Valid hekate_ipl.ini detected (Switch Patcher can append OpenPak without editing existing entries).";
+        c.advice = "Choose Launch menu or More configs in Switch Patcher.";
+    }
+    return c;
 }
 
 SdCheck inspect_overlay(void) {

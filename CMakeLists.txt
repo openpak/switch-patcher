@@ -15,7 +15,7 @@ cmake_dependent_option(USE_SYSTEM_TWEENY "" OFF "NOT USE_SHARED_LIB" ON)
 # Toolchain setup
 include(${BOREALIS_LIBRARY}/cmake/toolchain.cmake)
 
-project(switch_patcher VERSION 0.6.3 LANGUAGES C CXX)
+project(switch_patcher VERSION 0.7.0 LANGUAGES C CXX)
 
 set(PROJECT_AUTHOR "OpenPak")
 set(PROJECT_RESOURCES ${CMAKE_CURRENT_SOURCE_DIR}/resources)

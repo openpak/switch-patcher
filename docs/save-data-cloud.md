@@ -78,17 +78,19 @@ fs-transfer.md §6.3-interim only covers a standalone fusée boot and is not bui
    Section `1` is `.rodata`, and the offset counts from the start of the decompressed section.
    There are four 0x40-byte lines because hekate reads 511 bytes per line, and one 0x100-byte line
    would be 1054.
-2. Adds `kip1patch=openpak_ksp` on the line after `pkg3=`/`fss0=atmosphere/package3[-openpak]` in
-   the launch entries that boot **the same MMC the NRO is running on**. The NRO asks exosphère
-   (spl config 65007) whether it is on emuMMC. An entry with `emummc_force_disable=1` boots
-   sysMMC; any other entry boots emuMMC when `emuMMC/emummc.ini` has `enabled=` non-zero. An entry
-   with `stock=1` is never touched. The line goes into the managed `hekate_ipl.ini` (`boot.managed`)
-   that OpenPak already writes, so it is removed together with the package3 switch.
+2. Includes `kip1patch=openpak_ksp` in OpenPak's own generated `[OpenPak (emuMMC)]` or
+   `[OpenPak (sysMMC)]` boot entry (for **the same MMC the app is running on**) inside
+   `/bootloader/ini/openpak.ini` and, when Launch menu mode is selected, inside the appended
+   `# OpenPak start` … `# OpenPak end` block in `bootloader/hekate_ipl.ini`. The app asks
+   exosphère (spl config 65007) whether it is on emuMMC. Existing user entries in
+   `hekate_ipl.ini` (including `stock=1` entries) are never modified.
 
-**Selecting Nintendo** restores `hekate_ipl.ini` from `boot.original` as before. Once no entry asks
-for `openpak_ksp`, it takes OpenPak's lines out of `patches.ini`, along with any `[FS:…]` header
-that held only them. If OpenPak created the file, the file is deleted. If `hekate_ipl.ini` still asks
-(somebody edited it, so the restore was refused), `patches.ini` is left alone and the NRO says so.
+**Selecting Nintendo** removes OpenPak's appended block from `hekate_ipl.ini` (and strips
+`kip1patch=openpak_ksp` from `openpak.ini`). Once neither `hekate_ipl.ini` nor `openpak.ini`
+asks for `openpak_ksp`, it takes OpenPak's lines out of `patches.ini`, along with any `[FS:…]`
+header that held only them. If OpenPak created the file, the file is deleted. If a user-edited
+entry in `hekate_ipl.ini` still manually asks for `openpak_ksp`, `patches.ini` is left alone and
+the app says so.
 
 ### What is kept
 

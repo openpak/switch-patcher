@@ -113,8 +113,13 @@ package from the official one and requires sha256 `418fbfc4…` (`tools/test-sys
 official package is a local input from the workspace, skipped where absent). New bytes need a
 new hardware boot before release.
 
-`hekate_ipl.ini`'s standard `pkg3=`/`fss0=` entry is pointed at the new file; the official
-`package3` is never touched (`ams_mitm` keeps it open while HOS runs).
+Depending on the user's Hekate startup choice in the wizard, Switch Patcher either leaves
+`hekate_ipl.ini` completely untouched (**More configs only**) or appends a self-contained
+`# OpenPak start` … `# OpenPak end` block pointing at `atmosphere/package3-openpak` (and
+optionally updates `[config] autoboot`, saving prior Auto Boot values in
+`/switch/openpak/system/autoboot.original`). Existing user entries in `hekate_ipl.ini` and the
+official `/atmosphere/package3` are never touched (`ams_mitm` keeps `package3` open while HOS
+runs), and `/bootloader/ini/openpak.ini` is always kept up to date.
 
 **Upgrading.** Every console enabled before v0.3.15 has the `ams_mitm`-only package at
 `package3-openpak`. Enable recognises that file — it rebuilds it from the same official package
@@ -182,11 +187,13 @@ own gate, the FS hash above; the Loader change applies only to the `0x01FE…` r
 
 ## Recovery
 
-Selecting **Nintendo** points hekate back at the official `package3`; the inactive
-`package3-openpak` stays on the card and is reused if identical. If a console does not boot
-through OpenPak's entry, edit `bootloader/hekate_ipl.ini` in a PC card reader and change
-`pkg3=atmosphere/package3-openpak` back to `pkg3=atmosphere/package3` (OpenPak's backup of the
-original is `/switch/openpak/system/boot.original`). Nothing here changes the NAND.
+Selecting **Nintendo** removes OpenPak's `# OpenPak start` … `# OpenPak end` block from
+`hekate_ipl.ini` (and restores saved Auto Boot settings or surgically reverts legacy `<= v0.6.3`
+rewrites while preserving all other user entries); the inactive `package3-openpak` stays on the
+card and is reused if identical. If a console does not boot through OpenPak's entry, boot any of
+your untouched existing entries in Hekate, or remove the `# OpenPak start` … `# OpenPak end`
+block from `bootloader/hekate_ipl.ini` (or use OpenPak SD Tool's offline PC recovery). Nothing
+here changes the NAND.
 
 ## Provenance
 

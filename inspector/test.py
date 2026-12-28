@@ -24,15 +24,14 @@ def scan():
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     first = scan()
-    assert first['Atmosphere'] == first['Hekate'] == 3
+    assert first['Atmosphere'] == 3 and first['Hekate'] == 1
     assert first['Default hosts'] == first['OpenPak package'] == 1
     state = 'switch/openpak/system/'
     boot = 'bootloader/hekate_ipl.ini'
+    put('bootloader/ini/openpak.ini', b'[OpenPak (emuMMC)]\npkg3=atmosphere/package3-openpak\nemummcforce=1\n')
+    assert scan()['Hekate'] == 0
     original = b'[config]\nautoboot=1\n[CFW]\npkg3=/Atmosphere/Package3\n'
-    managed = original.replace(b'Package3', b'Package3-openpak')
-    put(boot, managed.replace(b'=1', b'=2'))
-    put(state+'boot.original', original)
-    put(state+'boot.managed', managed)
+    put(boot, original)
     put('atmosphere/package3', b'bad')
     put('atmosphere/package3-openpak', b'foreign')
     put('atmosphere/hosts/default.txt', b'# >>> openpak >>>\n1.2.3.4 example.com\n# <<< openpak <<<\n')
@@ -45,7 +44,10 @@ with tempfile.TemporaryDirectory() as directory:
     assert ok['Atmosphere'] == 3 and ok['PRODINFO sign-in'] == 1
     put('exosphere.ini', b'[exosphere]\nblank_prodinfo_sysmmc=1\n;blank_prodinfo_emummc=1\n')
     assert scan()['PRODINFO sign-in'] == 2
-    put(boot, managed+b'payload=custom.bin\n')
+    # Custom entries in hekate_ipl.ini are valid; only corrupt/NUL hekate_ipl.ini is an error.
+    put(boot, original + b'payload=custom.bin\n')
+    assert scan()['Hekate'] == 0
+    put(boot, original + b'\0corrupt')
     put('exosphere.ini', b'[exosphere]\r\nblank_prodinfo_emummc = 1 ; comment\r\n')
     put('atmosphere/hosts/default.txt', b'# >>> openpak >>>\n')
     put('atmosphere/hosts/emummc_123.txt', b'')

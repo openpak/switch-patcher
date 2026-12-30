@@ -231,6 +231,19 @@ void TestRealRomfs(const fs::path &romfs_dir, const BrandPayload &brand) {
         if (rm_orig_sarc[i] != rm_patched_sarc[i]) ++diff_bytes;
     }
     assert(diff_bytes > 0 && diff_bytes <= ShopBc4Size + LhubBc1Size + SplayBc4Size + 128);
+    if (brand.flags & FlagThemeChat) {
+        // With identical textures, the theme binding replaces the old solid
+        // fill and detached keys. Verify a single 32 -> 31 palette switch.
+        auto legacy = brand;
+        legacy.flags &= ~FlagThemeChat;
+        std::vector<uint8_t> copy(rm_orig_sarc, rm_orig_sarc + rm_orig_sarc_len);
+        assert(PatchResidentMenuSarcInPlace(copy.data(), copy.size(), legacy));
+        size_t changed_slots = 0;
+        for (size_t i = 0; i < copy.size(); ++i) {
+            if (rm_orig_sarc[i] == 32 && copy[i] == 32 && rm_patched_sarc[i] == 31) ++changed_slots;
+        }
+        assert(changed_slots == 1);
+    }
 
     // Verify all three HOME textures and accent colors are present verbatim in the patched SARC
     auto find_sub = [](const uint8_t *hay, size_t hlen, const uint8_t *ndl, size_t nlen) -> bool {
@@ -242,7 +255,7 @@ void TestRealRomfs(const fs::path &romfs_dir, const BrandPayload &brand) {
     assert(find_sub(rm_patched_sarc, rm_patched_sarc_len, brand.shop_bc4, ShopBc4Size));
     assert(find_sub(rm_patched_sarc, rm_patched_sarc_len, brand.lhub_bc1, LhubBc1Size));
     assert(find_sub(rm_patched_sarc, rm_patched_sarc_len, brand.splay_bc4, SplayBc4Size));
-    assert(find_sub(rm_patched_sarc, rm_patched_sarc_len, brand.lhub_bg_rgba, 4));
+    if (!(brand.flags & FlagThemeChat)) assert(find_sub(rm_patched_sarc, rm_patched_sarc_len, brand.lhub_bg_rgba, 4));
     assert(find_sub(rm_patched_sarc, rm_patched_sarc_len, brand.lhub_fx_rgba, 4));
     assert(find_sub(rm_patched_sarc, rm_patched_sarc_len, brand.splay_fg_rgba, 4));
 

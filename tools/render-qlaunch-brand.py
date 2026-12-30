@@ -7,7 +7,7 @@ Payload format (v4, 49,952 bytes, magic "OPQB", CRC32 over body):
     uint32_t version          = 4
     uint32_t flags            = bit0=shop_icon, bit1=lhub_icon_bc1, bit2=shop_label,
                                 bit3=lhub_label, bit4=lhub_colors, bit5=lion_logos,
-                                bit6=overlay_msg, bit7=splay_brand
+                                bit6=overlay_msg, bit7=splay_brand, bit8=theme_chat
     uint32_t crc32            = IEEE CRC32 over bytes [16..49952)
   Body (49,936 B):
     uint8_t  shop_bc4[1024]        -- RdtIcoShop^s (20x40 mirrored BC4_UNORM, bh_log2=0)
@@ -48,6 +48,7 @@ FLAG_LHUB_COLORS = 1 << 4
 FLAG_LION_LOGOS = 1 << 5
 FLAG_OVERLAY_MSG = 1 << 6
 FLAG_SPLAY_BRAND = 1 << 7
+FLAG_THEME_CHAT = 1 << 8
 
 SHOP_LABEL = "OpenPak eShop"
 LHUB_LABEL = "OpenPak Chat"
@@ -76,7 +77,7 @@ SHOP_ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" w
 """
 
 # Community speech bubbles from assets/images/openpak-mark.svg.
-LHUB_ICON_SVG = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 74 74"><rect x="18" y="18" width="74" height="74" fill="{BG_HEX}"/>
+LHUB_ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 74 74">
   <path fill="#53D3C4" fill-rule="evenodd" d="M43 28H58C68 28 75 35 75 45V48C75 58 68 65 58 65H48L35 73V63C29 60 26 55 26 48V45C26 35 33 28 43 28Z M38 46a4 4 0 1 0 8 0a4 4 0 1 0 -8 0Z M55 46a4 4 0 1 0 8 0a4 4 0 1 0 -8 0Z"/>
   <path fill="#FFFFFF" d="M80 46C86 50 87 59 83 66Q81 70 76 73V81L64 74H54Q49 74 46 72L50 70H58C71 70 80 61 80 48Z"/>
 </svg>
@@ -279,6 +280,21 @@ def encode_bc1_opaque_block(pixels: list[tuple[int, int, int]]) -> bytes:
     return struct.pack("<HHI", c0, c1, bits)
 
 
+def encode_chat_icon(rgba):
+    """BC1 three-color mode reserves index 3 for the HOME background."""
+    out = bytearray(2048)
+    for by in range(10):
+        for bx in range(10):
+            bits = 0
+            for i in range(16):
+                red, _, _, alpha = rgba[4 * by + i // 4][4 * bx + i % 4]
+                index = 3 if alpha < 128 else int(red <= 170)
+                bits |= index << (2 * i)
+            off = get_addr_block_linear(bx * 8, by, 80, 1)
+            struct.pack_into("<HHI", out, off, to_rgb565(0x10, 0x98, 0x90), to_rgb565(*TEAL[:3]), bits)
+    return bytes(out)
+
+
 def encode_bc1_tegra(rgba: list[list[tuple[int, int, int, int]]], expected_size: int, bh_log2: int) -> bytes:
     h, w = len(rgba), len(rgba[0])
     bw, bh = (w + 3) // 4, (h + 3) // 4
@@ -347,7 +363,7 @@ def decode_bc3_tegra(swizzled: bytes, w: int, h: int, bh_log2: int) -> Image.Ima
 
 def decode_bc1_tegra(swizzled: bytes, w: int, h: int, bh_log2: int) -> Image.Image:
     bw, bh = (w + 3) // 4, (h + 3) // 4
-    img = Image.new("RGB", (w, h))
+    img = Image.new("RGBA", (w, h))
     px = img.load()
     for by in range(bh):
         for bx in range(bw):
@@ -361,6 +377,9 @@ def decode_bc1_tegra(swizzled: bytes, w: int, h: int, bh_log2: int) -> Image.Ima
                 ((2 * r0 + r1 + 1) // 3, (2 * g0 + g1 + 1) // 3, (2 * b0 + b1 + 1) // 3),
                 ((r0 + 2 * r1 + 1) // 3, (g0 + 2 * g1 + 1) // 3, (b0 + 2 * b1 + 1) // 3),
             ]
+            if c0 <= c1:
+                pal[2] = tuple((v + w) // 2 for v, w in zip(pal[0], pal[1]))
+                pal[3] = (0, 0, 0, 0)
             for py in range(4):
                 for px_i in range(4):
                     if bx * 4 + px_i < w and by * 4 + py < h:
@@ -408,7 +427,7 @@ def build_brand_blob(
     shop_bc4 = encode_bc4_tegra(shop_half, expected_size=1024, bh_log2=0)
 
     lhub_rgba = render_svg_rgba(LHUB_ICON_SVG, 40, 40, scale=4)
-    lhub_bc1 = encode_bc1_tegra(lhub_rgba, expected_size=2048, bh_log2=0)
+    lhub_bc1 = encode_chat_icon(lhub_rgba)
 
     lion_home_rgba = render_svg_rgba(LION_HOME_SVG, 325, 53, scale=2)
     lion_home_bc1 = encode_bc1_tegra(lion_home_rgba, expected_size=11264, bh_log2=1)
@@ -442,7 +461,7 @@ def build_brand_blob(
     crc = zlib.crc32(body) & 0xFFFFFFFF
     flags = (
         FLAG_SHOP_ICON | FLAG_LHUB_ICON | FLAG_SHOP_LABEL | FLAG_LHUB_LABEL
-        | FLAG_LHUB_COLORS | FLAG_LION_LOGOS | FLAG_OVERLAY_MSG | FLAG_SPLAY_BRAND
+        | FLAG_THEME_CHAT | FLAG_LHUB_COLORS | FLAG_LION_LOGOS | FLAG_OVERLAY_MSG | FLAG_SPLAY_BRAND
     )
     header = struct.pack("<4sIII", MAGIC, VERSION, flags, crc)
     blob = header + body
@@ -496,14 +515,14 @@ def save_preview(shop_bc4: bytes, lhub_bc1: bytes, lion_home_bc1: bytes, lion_fu
                     px[16 + x, 20 + y] = tuple(int(icon_rgb[i] * a + base[i] * (1 - a)) for i in range(3))
         return tile.resize((144, 144), Image.Resampling.NEAREST)
 
-    def lhub_tile(bg_rgb):
-        tile = circle_bg(bg_rgb, BG_NAVY[:3])
-        tile.paste(lhub_img, (16, 16))
+    def lhub_tile(bg_rgb, circle_rgb):
+        tile = circle_bg(bg_rgb, circle_rgb)
+        tile.paste(lhub_img, (16, 16), lhub_img)
         return tile.resize((144, 144), Image.Resampling.NEAREST)
 
     sheet = Image.new("RGB", (820, 380), (24, 24, 28))
     sheet.paste(shop_tile((45, 45, 45), (60, 60, 60), TEAL[:3]), (20, 16))
-    sheet.paste(lhub_tile((45, 45, 45)), (178, 16))
+    sheet.paste(lhub_tile((45, 45, 45), (60, 60, 60)), (178, 16))
     sheet.paste(splay_tile((45, 45, 45), (60, 60, 60), tint[:3]), (336, 16))
     sheet.paste(splay_tile((235, 235, 235), (255, 255, 255), tint[:3]), (494, 16))
     badge_dark = Image.new("RGBA", (144, 144), (45, 45, 45, 255))
@@ -511,6 +530,7 @@ def save_preview(shop_bc4: bytes, lhub_bc1: bytes, lion_home_bc1: bytes, lion_fu
     sheet.paste(badge_dark.convert("RGB"), (652, 16))
     sheet.paste(lh_img, (247, 182))
     sheet.paste(lf_img, (185, 256))
+    sheet.paste(lhub_tile((235, 235, 235), (255, 255, 255)), (20, 200))
     sheet.save(out_path)
 
 

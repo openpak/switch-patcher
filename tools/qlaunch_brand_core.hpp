@@ -31,6 +31,8 @@ namespace openpak::qlaunch_brand {
     inline constexpr uint32_t FlagOverlayMsg      = 1u << 6;
     inline constexpr uint32_t FlagSplayBrand      = 1u << 7;
 
+    inline constexpr uint32_t FlagThemeChat       = 1u << 8;
+
     inline constexpr size_t   ShopBc4Size         = 1024;
     inline constexpr size_t   LhubBc1Size         = 2048;
     inline constexpr size_t   LabelMaxBytes       = 64;
@@ -545,8 +547,9 @@ namespace openpak::qlaunch_brand {
             }
         }
 
-        // Recolor RdtBtnLR (P_PictBase circle & P_Effect ripple), detach ColorTable C_W/C_Id/C_TI
-        // on P_PictBase, and vertically center P_LR_00 / P_LR_01 (ty = 0.0).
+        // Transparent Chat uses the same HOME theme entry as eShop and Rewards.
+        // Older opaque icons need the matching solid fill.
+        const bool theme_chat = (brand.flags & FlagThemeChat) != 0;
         if ((brand.flags & FlagLhubColors) != 0 && lr_bflyt != nullptr && lr_len >= 0x20 &&
             std::memcmp(lr_bflyt, "FLYT", 4) == 0) {
             const uint16_t b_hdr = detail::ReadU16LE(lr_bflyt + 6);
@@ -564,7 +567,7 @@ namespace openpak::qlaunch_brand {
                         if (moff + 44u > ssz) continue;
                         uint8_t *mat = sec + moff;
                         if (std::strncmp(reinterpret_cast<const char *>(mat), "P_PictBase", 28) == 0) {
-                            std::memcpy(mat + 40, brand.lhub_bg_rgba, 4);
+                            if (!theme_chat) std::memcpy(mat + 40, brand.lhub_bg_rgba, 4);
                         } else if (std::strncmp(reinterpret_cast<const char *>(mat), "P_Effect", 28) == 0) {
                             std::memcpy(mat + 40, brand.lhub_fx_rgba, 4);
                         }
@@ -584,6 +587,15 @@ namespace openpak::qlaunch_brand {
                         const void *nul = std::memchr(sec + noff, 0, ssz - noff);
                         if (nul == nullptr) continue;
                         const char *uname = reinterpret_cast<const char *>(sec + noff);
+                        if (theme_chat) {
+                            if (std::strcmp(uname, "C_W") != 0) continue;
+                            const size_t rel = detail::ReadU32LE(sec + eoff + 4);
+                            if (detail::ReadU32LE(sec + eoff + 8) != 0x00010004u ||
+                                eoff + rel < 12u + 12u * ucnt || eoff + rel + 16u > ssz) continue;
+                            uint8_t *color = sec + eoff + rel;
+                            if (detail::ReadU32LE(color) == 32) detail::WriteU32LE(color, 31);
+                            continue;
+                        }
                         if (std::strcmp(uname, "C_W") == 0 || std::strcmp(uname, "C_Id") == 0 || std::strcmp(uname, "C_TI") == 0) {
                             sec[noff] = static_cast<uint8_t>('X');
                         }

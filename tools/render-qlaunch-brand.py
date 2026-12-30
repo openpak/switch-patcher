@@ -13,7 +13,7 @@ Payload format (v4, 49,952 bytes, magic "OPQB", CRC32 over body):
     uint8_t  shop_bc4[1024]        -- RdtIcoShop^s (20x40 mirrored BC4_UNORM, bh_log2=0)
     uint8_t  lhub_bc1[2048]        -- RdtIcoLR_00^s (40x40 full-color BC1_UNORM, bh_log2=0)
     char     shop_label[64]        -- UTF-8 NUL-terminated: "OpenPak eShop"
-    char     lhub_label[64]        -- UTF-8 NUL-terminated: "OpenPak Community"
+    char     lhub_label[64]        -- UTF-8 NUL-terminated: "OpenPak Chat"
     uint8_t  lhub_bg_rgba[4]       -- RdtBtnLR P_PictBase whiteColor (#10283AFF)
     uint8_t  lhub_fx_rgba[4]       -- RdtBtnLR P_Effect & RdtBtnShop P_Pict/P_Effect (#53D3C4FF)
     uint8_t  lion_bg_rgba[4]       -- LionStartHome P_SideMenuLogo whiteColor (#10283AFF)
@@ -50,7 +50,7 @@ FLAG_OVERLAY_MSG = 1 << 6
 FLAG_SPLAY_BRAND = 1 << 7
 
 SHOP_LABEL = "OpenPak eShop"
-LHUB_LABEL = "OpenPak Community"
+LHUB_LABEL = "OpenPak Chat"
 OVERLAY_MSG_LABEL = "Sent a new message"
 SPLAY_LABEL = "OpenPak Rewards"
 
@@ -75,16 +75,10 @@ SHOP_ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" w
 </svg>
 """
 
-# Full-color OpenPak emblem on OpenPak's #142938 background (matches icon.svg / render-icon.sh).
-# Encoded as opaque 40x40 BC1_UNORM sitting seamlessly inside the #142938 P_PictBase circle.
-LHUB_ICON_SVG = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 -16 160 160" width="160" height="160" fill="none">
-  <rect x="-16" y="-16" width="160" height="160" fill="{BG_HEX}"/>
-  <g transform="rotate(-35 64 64)">
-    <path fill="{TEAL_HEX}" d="M60 6H69C92 6 111 19 119 39H92C86 32 78 29 68 29H60C39 29 28 41 28 62V82H5V62C5 28 26 6 60 6Z"/>
-    <path fill="#fff" transform="rotate(180 64 64)" d="M60 6H69C92 6 111 19 119 39H92C86 32 78 29 68 29H60C39 29 28 41 28 62V82H5V62C5 28 26 6 60 6Z"/>
-    <circle cx="49" cy="64" r="10.5" fill="{TEAL_HEX}"/>
-    <circle cx="79" cy="64" r="10.5" fill="#fff"/>
-  </g>
+# Community speech bubbles from assets/images/openpak-mark.svg.
+LHUB_ICON_SVG = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 74 74"><rect x="18" y="18" width="74" height="74" fill="{BG_HEX}"/>
+  <path fill="#53D3C4" fill-rule="evenodd" d="M43 28H58C68 28 75 35 75 45V48C75 58 68 65 58 65H48L35 73V63C29 60 26 55 26 48V45C26 35 33 28 43 28Z M38 46a4 4 0 1 0 8 0a4 4 0 1 0 -8 0Z M55 46a4 4 0 1 0 8 0a4 4 0 1 0 -8 0Z"/>
+  <path fill="#FFFFFF" d="M80 46C86 50 87 59 83 66Q81 70 76 73V81L64 74H54Q49 74 46 72L50 70H58C71 70 80 61 80 48Z"/>
 </svg>
 """
 

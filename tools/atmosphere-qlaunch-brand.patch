@@ -394,7 +394,7 @@ index 0000000..64ed184
 + *       RdtIcoLR_00^s (40x40 BC4_UNORM, 2048 B, used by RdtBtnLR.bflyt)
 + *   - message/<Locale>/qlaunch.msbt.szs:
 + *       RdtSystemTitle_Shop -> shop_label (default "OpenPak eShop")
-+ *       RdtSystemTitle_Lhub -> lhub_label (default "OpenPak Community")
++ *       RdtSystemTitle_Lhub -> lhub_label (default "OpenPak Chat")
 + *
 + * Strictly freestanding (C++17, no exceptions, no RTTI, no large stack allocations) and
 + * strictly fail-soft: any unexpected layout, dimension, format, or allocation failure leaves

@@ -251,7 +251,7 @@ const std::vector<GuideEntry>& allGuides() {
             "Support",
             "How to save a diagnostic report and get fast help from the OpenPak Community.",
             "1. Open the Diagnostics tab and press Save Report (writes /switch/openpak/diagnostics.txt).\n"
-            "2. Open OpenPak Community from your Switch HOME menu or companion app.\n"
+            "2. Open OpenPak Community on your phone or computer.\n"
             "3. Post your issue in your language's support channel with the diagnostics summary."
         },
     };

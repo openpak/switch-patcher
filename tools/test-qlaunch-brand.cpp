@@ -196,7 +196,7 @@ void TestSynthetic(const BrandPayload &brand) {
     auto parsed = ParseMsbtStrings(patched_msbt, patched_msbt_len);
     assert(Utf16ToAscii(parsed.at("KeepMe")) == "Untouched");
     assert(Utf16ToAscii(parsed.at("RdtSystemTitle_Shop")) == "OpenPak eShop");
-    assert(Utf16ToAscii(parsed.at("RdtSystemTitle_Lhub")) == "OpenPak Community");
+    assert(Utf16ToAscii(parsed.at("RdtSystemTitle_Lhub")) == "OpenPak Chat");
     FreeTemp(patched_msbt, patched_msbt_len);
     FreeOut(patched_szs, patched_szs_len);
 
@@ -277,7 +277,7 @@ void TestRealRomfs(const fs::path &romfs_dir, const BrandPayload &brand) {
 
         assert(orig_map.size() == patched_map.size());
         assert(Utf16ToAscii(patched_map.at("RdtSystemTitle_Shop")) == "OpenPak eShop");
-        assert(Utf16ToAscii(patched_map.at("RdtSystemTitle_Lhub")) == "OpenPak Community");
+        assert(Utf16ToAscii(patched_map.at("RdtSystemTitle_Lhub")) == "OpenPak Chat");
         assert(Utf16ToAscii(patched_map.at("RdtSystemTitle_Splay")) == brand.splay_label);
         for (const auto &[k, v] : orig_map) {
             if (k == "RdtSystemTitle_Shop" || k == "RdtSystemTitle_Lhub" || k == "RdtSystemTitle_Splay") continue;
@@ -414,7 +414,7 @@ int main(int argc, char **argv) {
     BrandPayload brand{};
     assert(ValidateBrandBlob(blob.data(), blob.size(), &brand));
     assert(std::string(brand.shop_label) == "OpenPak eShop");
-    assert(std::string(brand.lhub_label) == "OpenPak Community");
+    assert(std::string(brand.lhub_label) == "OpenPak Chat");
     assert(std::string(brand.overlay_msg_label) == "Sent a new message");
     assert(std::string(brand.splay_label) == (discord ? "Discord" : "OpenPak Rewards"));
 

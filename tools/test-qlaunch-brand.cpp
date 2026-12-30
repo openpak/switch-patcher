@@ -429,6 +429,7 @@ int main(int argc, char **argv) {
     assert(std::string(brand.shop_label) == "OpenPak eShop");
     assert(std::string(brand.lhub_label) == "OpenPak Chat");
     assert(std::string(brand.overlay_msg_label) == "Sent a new message");
+    for (auto byte : brand.overlay_badge_bc3) assert(byte == 0); // No HOME action on Chat banners.
     assert(std::string(brand.splay_label) == (discord ? "Discord" : "OpenPak Rewards"));
 
     // Verify single-bit corruption is caught by CRC32

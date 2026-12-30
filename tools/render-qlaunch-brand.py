@@ -117,20 +117,6 @@ LION_FULL_SVG = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 450 90"
 </svg>
 """
 
-# OvlIcoVoicechatSmpB_64^t (64x64 BC3_UNORM) — OpenPak teal 58x87 right-side HOME cap for
-# top-left DM toast (matching Switch's official OvnFriendInvitation right cap geometry).
-# Designed in 58x87 viewBox with preserveAspectRatio="none" so when P_Phone draws the
-# 64x64 texture at 58x87 on screen, the HOME circle and icon are 1:1 undistorted.
-# Exact RGB565-representable OpenPak teal (#108e84) so BC3 blocks blend with zero seams.
-OVERLAY_CAP_TEAL = "#108e84"
-OVERLAY_BADGE_SVG = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 58 87" preserveAspectRatio="none" width="256" height="256" fill="none">
-  <rect x="0" y="0" width="58" height="87" fill="{OVERLAY_CAP_TEAL}" fill-opacity="0.95"/>
-  <circle cx="29" cy="43.5" r="18.2" stroke="#ffffff" stroke-opacity="0.38" stroke-width="1.6"/>
-  <circle cx="29" cy="43.5" r="13.8" fill="#ffffff"/>
-  <path d="M29 36.2L21.6 42.8H23.8V49.2H27.3V45.0H30.7V49.2H34.2V42.8H36.4L29 36.2Z" fill="{OVERLAY_CAP_TEAL}"/>
-</svg>
-"""
-
 # Clean-room 40x32 symmetrical OpenPak Rewards star emblem for RdtIcoHomeSplayFrame^s
 # (left 20x32 half encoded as BC4_UNORM and mirrored horizontally by RdtBtnSplay.bflyt P_Pict_00).
 SPLAY_ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 32" width="160" height="128" fill="none">
@@ -435,8 +421,9 @@ def build_brand_blob(
     lion_full_rgba = render_svg_rgba(LION_FULL_SVG, 450, 90, scale=2)
     lion_full_bc1 = encode_bc1_tegra(lion_full_rgba, expected_size=30720, bh_log2=2)
 
-    badge_rgba = render_svg_rgba(OVERLAY_BADGE_SVG, 64, 64, scale=4)
-    overlay_badge_bc3 = encode_bc3_tegra(badge_rgba, expected_size=4096, bh_log2=1)
+    # Keep the existing payload and layout compatible with installed modules.
+    # All zero BC3 blocks select transparent black at every pixel.
+    overlay_badge_bc3 = bytes(4096)
 
     splay_rgba = render_svg_rgba(DISCORD_ICON_SVG if discord else SPLAY_ICON_SVG, 40, 32, scale=4)
     splay_half = [[splay_rgba[y][x][3] for x in range(20)] for y in range(32)]

@@ -81,6 +81,7 @@ static void hash(uint8_t out[32], const void *data, size_t n) { sha256CalculateH
 #define CLIENT_PEM_MAX    8192
 #define QLAUNCH_BRAND_LIVE "/atmosphere/config/openpak/qlaunch_brand.bin"
 #define QLAUNCH_BRAND_SIZE 49952
+#define HOME_SETTINGS_LIVE "/atmosphere/config/openpak/home_settings.ini"
 #define QLAUNCH_DIR        "/atmosphere/contents/0100000000001000"
 #define QLAUNCH_META       QLAUNCH_DIR "/romfs_metadata.bin"
 #define QLAUNCH_ROMFS_DIR  QLAUNCH_DIR "/romfs"
@@ -624,14 +625,65 @@ static bool client_cert_remove(void) {
            erase(CLIENT_CERT_DER) && erase(CLIENT_KEY_DER) && erase(CLIENT_CERT_P12);
 }
 
-static bool qlaunch_brand_install(void) {
-    if(!recover_file(QLAUNCH_BRAND_LIVE))return false;
-    size_t n=0;
-    uint8_t *blob=read_file(ASSET "qlaunch_brand.bin",&n,true);
-    if(!blob)return false;
-    bool ok=(n==QLAUNCH_BRAND_SIZE && !memcmp(blob,"OPQB",4) && replace_file(QLAUNCH_BRAND_LIVE,blob,n));
+static uint32_t qlaunch_brand_crc32(const uint8_t *data, size_t size) {
+    uint32_t crc = 0xFFFFFFFFu;
+    for (size_t i = 0; i < size; ++i) {
+        crc ^= data[i];
+        for (int b = 0; b < 8; ++b) {
+            uint32_t mask = (uint32_t)(-(int32_t)(crc & 1u));
+            crc = (crc >> 1) ^ (0xEDB88320u & mask);
+        }
+    }
+    return ~crc;
+}
+
+static bool qlaunch_brand_remove(void);
+
+static bool qlaunch_brand_install_theme(int theme) {
+    if (theme == OPENPAK_HOME_THEME_STOCK) {
+        return qlaunch_brand_remove();
+    }
+    if (!recover_file(QLAUNCH_BRAND_LIVE)) return false;
+    size_t n = 0;
+    uint8_t *blob = read_file(ASSET "qlaunch_brand.bin", &n, true);
+    if (!blob) return false;
+    bool ok = (n == QLAUNCH_BRAND_SIZE && !memcmp(blob, "OPQB", 4));
+    if (ok && (theme == OPENPAK_HOME_THEME_MIDNIGHT || theme == OPENPAK_HOME_THEME_NEON)) {
+        /* Offsets inside OPQB v4 (verified against qlaunch_brand_core.hpp):
+         *   3216: lhub_bg_rgba[4]  (Community icon fill)
+         *   3220: lhub_fx_rgba[4]  (Community accent)
+         *   3224: lion_bg_rgba[4]  (eShop icon fill)
+         *  49948: splay_fg_rgba[4] (Rewards icon foreground) */
+        if (theme == OPENPAK_HOME_THEME_MIDNIGHT) {
+            static const uint8_t lhub_bg[4]  = {  45,  58,  78, 255 };
+            static const uint8_t lhub_fx[4]  = { 118, 178, 214, 255 };
+            static const uint8_t lion_bg[4]  = {  56,  72,  96, 255 };
+            static const uint8_t splay_fg[4] = { 148, 200, 228, 255 };
+            memcpy(blob + 3216,  lhub_bg,  4);
+            memcpy(blob + 3220,  lhub_fx,  4);
+            memcpy(blob + 3224,  lion_bg,  4);
+            memcpy(blob + 49948, splay_fg, 4);
+        } else {
+            static const uint8_t lhub_bg[4]  = {   0, 195, 255, 255 };
+            static const uint8_t lhub_fx[4]  = { 255,  52, 168, 255 };
+            static const uint8_t lion_bg[4]  = { 138,  66, 255, 255 };
+            static const uint8_t splay_fg[4] = {   0, 232, 165, 255 };
+            memcpy(blob + 3216,  lhub_bg,  4);
+            memcpy(blob + 3220,  lhub_fx,  4);
+            memcpy(blob + 3224,  lion_bg,  4);
+            memcpy(blob + 49948, splay_fg, 4);
+        }
+        put32(blob + 12, qlaunch_brand_crc32(blob + 16, n - 16));
+    }
+    if (ok) ok = replace_file(QLAUNCH_BRAND_LIVE, blob, n);
     free(blob);
     return ok;
+}
+
+static bool qlaunch_brand_install(void) {
+    openpak_home_settings hs;
+    openpak_home_settings_load(&hs);
+    return qlaunch_brand_install_theme(hs.home_theme);
 }
 
 static bool qlaunch_brand_remove(void) {
@@ -931,6 +983,8 @@ static bool package_is_ours(const char *file,const uint8_t *kip,size_t kn,const 
 // 1.12.2 shipped with both 32 and 120 redirect rules. Keep both variants for upgrades.
 int openpak_package_outdated(void) {
     static const struct { const char *sha256; int age; } known[] = {
+        {"95c9fdb3c6c00662a0d69336e857bbf916f57021784f7113d9597d68235ba319", 1}, // 1.12.3 HOME title preview
+        {"8443f37a2adca9138e146823a6bbb43284ebd6a360d954e046ebd4cc8210a0bd", 1}, // 1.12.3 HOME title preview, module only
         {"f9e5455323614579f753512044661443ba1de6645f6f667676f80b7febf3edda", 1}, // 1.12.3 store (v0.6.2, pre-event-wake)
         {"230cc85078b681b094616983646f9d8a2041b0c7f25680baa01049c0adb8266f", 1}, // 1.12.3 ams_mitm only (v0.6.2, pre-event-wake)
         {"66a6a4cd0dbaf3bd387f2c35fa925eff224c3f44670a8f9b2068b76249f02bb1", 1}, // 1.12.3 store (v0.6.1, pre-wildcard-fix)
@@ -1916,6 +1970,7 @@ static bool system_remove(char *err,int errlen) {
     for(size_t i=0;i<sizeof(files)/sizeof(files[0]);++i) { char p[256];snprintf(p,sizeof(p),STATE "/%s",files[i]);if(!erase(p)) { snprintf(err,errlen,"Restored system; could not remove backup metadata");return false; } }
     if(!client_cert_remove()) { snprintf(err,errlen,"Restored system; could not remove fallback client certificate");return false; }
     if(!qlaunch_brand_remove()) { snprintf(err,errlen,"Restored system; could not remove HOME menu branding");return false; }
+    erase(HOME_SETTINGS_LIVE);
     // Only restore exosphere.ini if an earlier v0.3.x build modified it; v0.4.0+ never edits it.
     if(exists(STATE "/exosphere.previous")) {
         if(!openpak_exosphere_blank(true,err,errlen))return false;
@@ -2105,6 +2160,7 @@ bool openpak_album_remove(char *note,int len) {
 #define FETCHD_FLAG FETCHD_DIR "/flags/boot2.flag"
 #define FETCHD_GATE "/atmosphere/openpak-fetchd.auto"     // persistent: run every boot, and write
 #define FETCHD_STOP "/atmosphere/openpak-fetchd.stop"
+#define FETCHD_NOBADGES "/atmosphere/openpak-fetchd.nobadges"
 #define FETCHD_LOG "/atmosphere/openpak-fetchd.log"
 #define FETCHD_FRESH_SECONDS (12*3600)                    // a cycle every 6 h of uptime
 
@@ -2195,8 +2251,210 @@ done:
     return ok;
 }
 
+static uint32_t home_settings_feature_mask(const openpak_home_settings *st) {
+    if (!st) return 0x2Du;
+    uint32_t m = 0;
+    if (st->badges)          m |= (1u << 0);
+    if (st->event_tags)      m |= (1u << 2);
+    if (st->update_badges)   m |= (1u << 3);
+    if (st->supported_marks) m |= (1u << 4);
+    if (st->friends)         m |= (1u << 5);
+    return m;
+}
+
+static void push_live_home_feature_flags(uint32_t mask) {
+#if defined(__SWITCH__) && !defined(OPENPAK_HOST_TEST)
+    Service srv;
+    if (R_SUCCEEDED(smGetService(&srv, "sfdnsres"))) {
+        struct {
+            uint64_t title_id;
+            uint32_t players;
+            uint8_t  friends;
+            uint8_t  flags;
+            uint16_t min_ver;
+        } sentinel;
+        sentinel.title_id = 0;
+        sentinel.players  = mask;
+        sentinel.friends  = 0;
+        sentinel.flags    = 0x80u; /* SentinelConfigOnly: instant zero-reboot live toggle */
+        sentinel.min_ver  = 0;
+        serviceDispatch(&srv, 65002,
+            .buffer_attrs = { SfBufferAttr_HipcMapAlias | SfBufferAttr_In },
+            .buffers = { { &sentinel, sizeof(sentinel) } },
+        );
+        serviceClose(&srv);
+    }
+#else
+    (void)mask;
+#endif
+}
+
+static void clear_live_online_badges(void) {
+#if defined(__SWITCH__) && !defined(OPENPAK_HOST_TEST)
+    Service srv;
+    if (R_SUCCEEDED(smGetService(&srv, "sfdnsres"))) {
+        u32 dummy = 0;
+        serviceDispatch(&srv, 65002,
+            .buffer_attrs = { SfBufferAttr_HipcMapAlias | SfBufferAttr_In },
+            .buffers = { { &dummy, 0 } },
+        );
+        serviceClose(&srv);
+    }
+#endif
+}
+
+void openpak_home_settings_defaults(openpak_home_settings *out) {
+    if (!out) return;
+    out->badges          = true;
+    out->friends         = true;
+    out->event_tags      = true;
+    out->update_badges   = true;
+    out->supported_marks = false;
+    out->toasts          = true;
+    out->home_theme      = OPENPAK_HOME_THEME_CLASSIC;
+}
+
+static bool parse_hs_bool(const char *v, bool cur) {
+    if (!v || !*v) return cur;
+    if (!strcmp(v, "1") || !strcasecmp(v, "true") || !strcasecmp(v, "yes") || !strcasecmp(v, "on")) return true;
+    if (!strcmp(v, "0") || !strcasecmp(v, "false") || !strcasecmp(v, "no") || !strcasecmp(v, "off")) return false;
+    return cur;
+}
+
+void openpak_home_settings_load(openpak_home_settings *out) {
+    if (!out) return;
+    openpak_home_settings_defaults(out);
+    if (exists(FETCHD_NOBADGES)) {
+        out->badges          = false;
+        out->friends         = false;
+        out->event_tags      = false;
+        out->update_badges   = false;
+        out->supported_marks = false;
+        out->toasts          = false;
+    }
+    size_t n = 0;
+    uint8_t *raw = read_file(HOME_SETTINGS_LIVE, &n, false);
+    if (!raw) return;
+    const char *p = (const char *)raw;
+    const char *end = p + n;
+    while (p < end) {
+        const char *eol = memchr(p, '\n', (size_t)(end - p));
+        size_t len = eol ? (size_t)(eol - p) : (size_t)(end - p);
+        char line[128];
+        if (len >= sizeof(line)) len = sizeof(line) - 1;
+        memcpy(line, p, len);
+        line[len] = '\0';
+        p = eol ? eol + 1 : end;
+        while (len > 0 && (line[len - 1] == '\r' || line[len - 1] == ' ' || line[len - 1] == '\t'))
+            line[--len] = '\0';
+        char *s = line;
+        while (*s == ' ' || *s == '\t') s++;
+        if (!*s || *s == '#' || *s == ';' || *s == '[') continue;
+        char *eq = strchr(s, '=');
+        if (!eq) continue;
+        *eq = '\0';
+        char *k = s, *ke = eq;
+        while (ke > k && (ke[-1] == ' ' || ke[-1] == '\t')) *--ke = '\0';
+        char *v = eq + 1;
+        while (*v == ' ' || *v == '\t') v++;
+        if (!strcasecmp(k, "badges")) out->badges = parse_hs_bool(v, out->badges);
+        else if (!strcasecmp(k, "friends")) out->friends = parse_hs_bool(v, out->friends);
+        else if (!strcasecmp(k, "event_tags")) out->event_tags = parse_hs_bool(v, out->event_tags);
+        else if (!strcasecmp(k, "update_badges")) out->update_badges = parse_hs_bool(v, out->update_badges);
+        else if (!strcasecmp(k, "supported_marks")) out->supported_marks = parse_hs_bool(v, out->supported_marks);
+        else if (!strcasecmp(k, "toasts")) out->toasts = parse_hs_bool(v, out->toasts);
+        else if (!strcasecmp(k, "home_theme")) {
+            if (!strcasecmp(v, "classic") || !strcmp(v, "0")) out->home_theme = OPENPAK_HOME_THEME_CLASSIC;
+            else if (!strcasecmp(v, "midnight") || !strcmp(v, "1")) out->home_theme = OPENPAK_HOME_THEME_MIDNIGHT;
+            else if (!strcasecmp(v, "neon") || !strcmp(v, "2")) out->home_theme = OPENPAK_HOME_THEME_NEON;
+            else if (!strcasecmp(v, "stock") || !strcmp(v, "3")) out->home_theme = OPENPAK_HOME_THEME_STOCK;
+        }
+    }
+    free(raw);
+}
+
+bool openpak_home_settings_save(const openpak_home_settings *st) {
+    if (!st) return false;
+    static const char *const themes[4] = { "classic", "midnight", "neon", "stock" };
+    int t = st->home_theme;
+    if (t < 0 || t > 3) t = 0;
+    char buf[384];
+    int n = snprintf(buf, sizeof(buf),
+        "# OpenPak Switch HOME preferences (managed by Switch Patcher)\n"
+        "badges=%d\n"
+        "friends=%d\n"
+        "event_tags=%d\n"
+        "update_badges=%d\n"
+        "supported_marks=%d\n"
+        "toasts=%d\n"
+        "home_theme=%s\n",
+        st->badges ? 1 : 0,
+        st->friends ? 1 : 0,
+        st->event_tags ? 1 : 0,
+        st->update_badges ? 1 : 0,
+        st->supported_marks ? 1 : 0,
+        st->toasts ? 1 : 0,
+        themes[t]);
+    if (n <= 0 || (size_t)n >= sizeof(buf)) return false;
+    if (!replace_file(HOME_SETTINGS_LIVE, buf, (size_t)n)) return false;
+    uint32_t mask = home_settings_feature_mask(st);
+    if (mask == 0 && !st->toasts) {
+        if (!exists(FETCHD_NOBADGES)) write_file(FETCHD_NOBADGES, "", 0);
+    } else {
+        erase(FETCHD_NOBADGES);
+    }
+    return true;
+}
+
+bool openpak_home_settings_apply_live(const openpak_home_settings *st, bool *theme_changed) {
+    if (theme_changed) *theme_changed = false;
+    if (!st) return false;
+    openpak_home_settings prev;
+    openpak_home_settings_load(&prev);
+    bool tchanged = (prev.home_theme != st->home_theme);
+    if (!openpak_home_settings_save(st)) return false;
+    if (tchanged) {
+        if (!qlaunch_brand_install_theme(st->home_theme)) return false;
+        if (theme_changed) *theme_changed = true;
+    }
+    push_live_home_feature_flags(home_settings_feature_mask(st));
+    return true;
+}
+
+bool openpak_online_badges_enabled(void) {
+    openpak_home_settings st;
+    openpak_home_settings_load(&st);
+    return home_settings_feature_mask(&st) != 0 || st.toasts;
+}
+
+bool openpak_online_badges_set(bool enabled) {
+    openpak_home_settings st;
+    openpak_home_settings_load(&st);
+    if (enabled) {
+        if (home_settings_feature_mask(&st) == 0) {
+            st.badges = true;
+            st.friends = true;
+            st.event_tags = true;
+            st.update_badges = true;
+            st.toasts = true;
+        }
+        return openpak_home_settings_apply_live(&st, NULL);
+    }
+    st.badges = false;
+    st.friends = false;
+    st.event_tags = false;
+    st.update_badges = false;
+    st.supported_marks = false;
+    st.toasts = false;
+    clear_live_online_badges();
+    return openpak_home_settings_save(&st);
+}
+
 bool openpak_fetchd_remove(char *note,int len) {
     note[0]='\0';
+    clear_live_online_badges();
+    erase(HOME_SETTINGS_LIVE);
+    { char dir[512]; path(dir, "/atmosphere/config/openpak"); rmdir(dir); }
     if(fetchd_wipe())return true;
     snprintf(note,len,"Could not remove all of the hosts updater; delete " FETCHD_DIR " and /atmosphere/openpak-fetchd* by hand.");
     return false;
@@ -2224,7 +2482,7 @@ SdCheck inspect_package(void) {
     if(!exists(OPENPAK_PACKAGE))return c;
     size_t n=0;
     uint8_t *p=read_file(OPENPAK_PACKAGE,&n,false);
-    bool current=p && fingerprint(p,n,"f9e5455323614579f753512044661443ba1de6645f6f667676f80b7febf3edda");
+    bool current=p && fingerprint(p,n,"65e100d680d2d555a5495401542c8a98b03f9be08961d1efd41db0c38e23aa70");
     free(p);
     if(current) {
         c.level=CHECK_OK;c.detail="Matches the current OpenPak boot package.";c.advice="No change needed.";

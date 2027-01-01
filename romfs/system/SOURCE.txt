@@ -54,6 +54,20 @@ ams_mitm-1.12.3.kip
     tables (<= 256 KiB) in DataSourceType::Memory instead of reading romfs_metadata.bin from SD
     on every HOME Menu / System Settings lookup. Skips user LooseSdFile overrides (NXThemes) and
     fails soft on any unexpected firmware layout.
+  - add live HOME screen features (stratosphere/ams_mitm/source/ns_mitm and dns_mitm,
+    tools/atmosphere-ns-online-badges.patch): exposes sfdnsres command 65002
+    (AtmosphereSetOpenPakOnlineCounts) for openpak-fetchd and Switch Patcher to push packed 16-byte
+    { u64 title_id, u32 players, u8 friends, u8 flags, u16 min_ver } records (up to 256 entries,
+    with title_id == 0 carrying global feature flags and optional CONFIG_ONLY flag for zero-reboot
+    live toggles) in RAM with zero SD polling, registers a qlaunch-only (0100000000001000) ns:am2
+    mitm intercepting IReadOnlyApplicationControlDataInterface (cmd 7989 -> cmds 0, 6, 19, 20) to
+    composite anti-aliased corner badges (top-left online player pill in emerald or cyan when
+    friends are playing, opt-in OpenPak supported mark when 0 online, top-right EVENT tag, and
+    bottom-right amber update arrow when installed NACP display_version < min_ver) without changing game
+    titles, and intercepts IApplicationManagerInterface (cmd 7996
+    -> cmds 1704 and 1706 on HOS 19+) to increment the per-title ApplicationView icon tag byte at
+    offset +0x50 whenever a title's live state or feature config changes so qlaunch automatically
+    hot-reloads changed HOME tiles without rebooting.
 
 loader-1.12.3.kip and fusee-1.12.3.bin (OpenPak store trust)
   Local modifications, both in tools/atmosphere-store-trust.patch:
@@ -68,13 +82,14 @@ loader-1.12.3.kip and fusee-1.12.3.bin (OpenPak store trust)
   Built with tools/build-system-module.sh: Atmosphere 1.12.3 with
   tools/atmosphere-ssl.patch, tools/atmosphere-store-trust.patch,
   tools/atmosphere-ip-redirect.patch, tools/atmosphere-ssl-client-pki.patch,
-  tools/atmosphere-dns-udp.patch and tools/atmosphere-qlaunch-brand.patch applied, git stamp
+  tools/atmosphere-dns-udp.patch, tools/atmosphere-qlaunch-brand.patch and
+  tools/atmosphere-ns-online-badges.patch applied, git stamp
   pinned to -5a18bc2-dirty, devkitARM r68 and devkitA64 r30 (GCC 16.1), and libnx master at
   20cbcfd9 (Atmosphere 1.12.x needs pgl's shell event API, which libnx 4.12.0 lacks). The stamp
   is pinned so a rebuild should give the same fusee.bin and KIPs differing only in their 20-byte
   GNU build IDs (which hash the absolute build path in the debug information); a second build has
   not been compared yet.
-  sha256 ams_mitm-1.12.3.kip d3f11dcf6eded7f974f815da9e3ed8e0cb087c517c448a6624aa5f5592efcb77
+  sha256 ams_mitm-1.12.3.kip f5f7c51dce9be4a5e5367e36a95c8d89542893bb1e52cc00e0c47d50bd9a44e5
   sha256 loader-1.12.3.kip   8cc414a12eed7648be5986839577e6d0505ab3d6dbae90f3b2854b9738db8f46
   sha256 fusee-1.12.3.bin    35394457e43de851620645bb6982527c12cc4ff349169c5a628264e97b59bdd8
   fusee.bin is used with the MTC overlays already in the official package3 (unchanged since
@@ -85,6 +100,7 @@ The patches and the build script are supplied in the switch-patcher source tree 
 tools/atmosphere-ssl.patch, tools/atmosphere-store-trust.patch, tools/atmosphere-ip-redirect.patch,
 tools/atmosphere-ssl-client-pki.patch, tools/atmosphere-dns-udp.patch,
 tools/atmosphere-dns-wildcard.patch, tools/atmosphere-nro-wake.patch,
-tools/atmosphere-qlaunch-brand.patch and tools/build-system-module.sh.
+tools/atmosphere-qlaunch-brand.patch, tools/atmosphere-ns-online-badges.patch and
+tools/build-system-module.sh.
 Atmosphere's license is included as LICENSE.Atmosphere.
 These assets contain open-source Atmosphere code, not Nintendo firmware.

@@ -26,6 +26,7 @@ git -C "$build_dir/source" apply "$repo_dir/tools/atmosphere-dns-wildcard.patch"
 git -C "$build_dir/source" apply "$repo_dir/tools/atmosphere-nro-wake.patch"
 git -C "$build_dir/source" apply --include='stratosphere/ams_mitm/source/amsmitm_fs_utils.cpp' \
     --include='stratosphere/ams_mitm/source/fs_mitm/fsmitm_*' "$repo_dir/tools/atmosphere-qlaunch-brand.patch"
+git -C "$build_dir/source" apply "$repo_dir/tools/atmosphere-ns-online-badges.patch"
 # atmosphere-dns-wildcard.patch: replaces Atmosphère's clibs/wildcardcmp (which never resets
 # pattern = w on mismatch and turns *.ea.com into a subsequence match hijacking Cloudflare R2,
 # SteamGridDB, Googleapis, etc.) with a standard backtracking glob matcher.
@@ -35,6 +36,10 @@ git -C "$build_dir/source" apply --include='stratosphere/ams_mitm/source/amsmitm
 # atmosphere-qlaunch-brand.patch: in-memory fs_mitm override for qlaunch (0100000000001000)
 # that swaps RdtIcoShop^s / RdtIcoLR_00^s in ResidentMenu.szs and RdtSystemTitle_{Shop,Lhub}
 # in message/*/qlaunch.msbt.szs when /atmosphere/config/openpak/qlaunch_brand.bin is present.
+# atmosphere-ns-online-badges.patch: qlaunch-only ns:am2 mitm + sfdnsres cmd 65002 that receives
+# live Switch online player counts from openpak-fetchd in RAM, composites a crisp player-count pill
+# badge onto game tile JPEGs when players > 0, and bumps the per-title ApplicationView icon tag
+# (cmds 1704/1706, HOS 19+) on count changes so qlaunch live-reloads changed tiles automatically.
 # atmosphere-ip-redirect.patch: a bsd:u mitm in ams_mitm that rewrites the hard-coded IPv4
 # destinations the signed ceiling lists (ip_redirects, written for it by openpak-fetchd), only for
 # the programs those rules name.

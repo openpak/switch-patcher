@@ -23,17 +23,21 @@ case "${1:-}" in
 --check|--strict)
     have=$(sha256sum "$asset" | cut -d' ' -f1)
     [ "$have" = "$(recorded OPENPAK_FETCHD_SHA256)" ] || { echo "romfs/system/openpak-fetchd.nsp ($have) is not the binary recorded in fetchd_asset.h" >&2; exit 1; }
-    # Check both ends of the SD file contract before recording a candidate.
+    # Check both ends of the SD/IPC contracts before recording a candidate.
     if [ "$1" = --strict ]; then
-        python3 - "$src/source/core.h" "$repo/tools/atmosphere-ip-redirect.patch" <<'PYTHON'
+        python3 - "$src/source/core.h" "$repo/tools/atmosphere-ip-redirect.patch" "$repo/tools/atmosphere-ns-online-badges.patch" <<'PYTHON'
 from pathlib import Path
 import re
 import sys
 
-writer, reader = (Path(path).read_text() for path in sys.argv[1:])
-for macro, constant in (("FD_IP_MAX", "MaxRules"), ("FD_IP_TEXT_CAP", "MaxFileSize")):
+writer, ip_reader, badge_reader = (Path(path).read_text() for path in sys.argv[1:])
+for macro, constant, reader in (
+    ("FD_IP_MAX", "MaxRules", ip_reader),
+    ("FD_IP_TEXT_CAP", "MaxFileSize", ip_reader),
+    ("FD_ONLINE_MAX", "MaxCountEntries", badge_reader),
+):
     defined = re.search(rf"^#define\s+{macro}\s+(\w+)", writer, re.M)
-    limit = re.search(rf"constexpr size_t {constant} = (\w+);", reader)
+    limit = re.search(rf"constexpr\s+size_t\s+{constant}\s*=\s*(\w+);", reader)
     if not defined or not limit or int(defined[1], 0) > int(limit[1], 0):
         sys.exit(f"Check {macro} against the boot package {constant} limit")
 PYTHON

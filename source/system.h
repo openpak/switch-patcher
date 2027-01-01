@@ -98,6 +98,33 @@ bool openpak_fetchd_remove(char *note, int len);
 // Installed, armed and has completed a cycle (log touched) within 12 hours: the hosts block is kept
 // current without the NRO.
 bool openpak_fetchd_active(void);
+// Live HOME screen preferences & icon themes.
+typedef enum {
+    OPENPAK_HOME_THEME_CLASSIC  = 0,
+    OPENPAK_HOME_THEME_MIDNIGHT = 1,
+    OPENPAK_HOME_THEME_NEON     = 2,
+    OPENPAK_HOME_THEME_STOCK    = 3,
+} openpak_home_theme;
+
+typedef struct {
+    bool badges;          // Top-left live online player count pill
+    bool friends;         // Blue highlight + friend count when friends are playing
+    bool event_tags;      // Top-right EVENT tag during live events
+    bool update_badges;   // Bottom-right amber arrow when an app update is ready
+    bool supported_marks; // Subtle OpenPak twin-dot mark on supported games (0 online)
+    bool toasts;          // Top-left HOME notification when a new live event starts
+    int  home_theme;      // openpak_home_theme (0..3)
+} openpak_home_settings;
+
+void openpak_home_settings_defaults(openpak_home_settings *out);
+void openpak_home_settings_load(openpak_home_settings *out);
+bool openpak_home_settings_save(const openpak_home_settings *st);
+// Saves settings, updates the HOME bar theme file, and pushes instant zero-reboot
+// feature flags to the running HOME screen. Sets *theme_changed if theme file changed.
+bool openpak_home_settings_apply_live(const openpak_home_settings *st, bool *theme_changed);
+// Backwards-compatible helpers for the legacy .nobadges toggle.
+bool openpak_online_badges_enabled(void);
+bool openpak_online_badges_set(bool enabled);
 
 // Console environment helpers for the setup wizard.
 // Returns 1 if booted on emuMMC, 0 if sysMMC, -1 if undetermined.

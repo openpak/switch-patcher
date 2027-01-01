@@ -315,6 +315,385 @@ brls::Box* buildAboutCard(const AboutCardInfo& info) {
     return card;
 }
 
+std::string homeThemeName(int theme) {
+    switch (theme) {
+        case OPENPAK_HOME_THEME_MIDNIGHT: return "Midnight Minimal";
+        case OPENPAK_HOME_THEME_NEON:     return "Vibrant Neon";
+        case OPENPAK_HOME_THEME_STOCK:    return "Stock Nintendo Icons";
+        case OPENPAK_HOME_THEME_CLASSIC:
+        default:                          return "OpenPak Classic";
+    }
+}
+
+class BadgeTilePreviewView : public brls::View {
+public:
+    explicit BadgeTilePreviewView(const openpak_home_settings& st, float tileSize = 144.0f)
+        : m_settings(st), m_tileSize(tileSize) {
+        setWidth(tileSize);
+        setHeight(tileSize);
+        setFocusable(false);
+    }
+
+    void setSettings(const openpak_home_settings& st) {
+        m_settings = st;
+    }
+
+    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style, brls::FrameContext*) override {
+        const float size = std::min(width, height);
+        const float tx = x + (width - size) * 0.5f;
+        const float ty = y + (height - size) * 0.5f;
+        const float r = 10.0f;
+        const float s = size / 256.0f;
+
+        nvgSave(vg);
+
+        // Subtle drop shadow under tile
+        NVGpaint shadow = nvgBoxGradient(vg, tx, ty + 3.0f, size, size, r, 10.0f,
+                                         nvgRGBA(0, 0, 0, 110), nvgRGBA(0, 0, 0, 0));
+        nvgBeginPath(vg);
+        nvgRect(vg, tx - 10.0f, ty - 6.0f, size + 20.0f, size + 20.0f);
+        nvgRoundedRect(vg, tx, ty, size, size, r);
+        nvgPathWinding(vg, NVG_HOLE);
+        nvgFillPaint(vg, shadow);
+        nvgFill(vg);
+
+        // Clip to rounded game tile
+        nvgIntersectScissor(vg, tx, ty, size, size);
+
+        // Vibrant Switch game cover sky-to-horizon gradient
+        NVGpaint bg = nvgLinearGradient(vg, tx, ty, tx + size, ty + size,
+                                        nvgRGB(28, 63, 148), nvgRGB(20, 168, 152));
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, tx, ty, size, size, r);
+        nvgFillPaint(vg, bg);
+        nvgFill(vg);
+
+        // Soft glowing sun disc in center-upper
+        NVGpaint sun = nvgRadialGradient(vg, tx + size * 0.50f, ty + size * 0.38f,
+                                         size * 0.04f, size * 0.34f,
+                                         nvgRGBA(255, 224, 130, 180), nvgRGBA(255, 190, 90, 0));
+        nvgBeginPath(vg);
+        nvgCircle(vg, tx + size * 0.50f, ty + size * 0.38f, size * 0.34f);
+        nvgFillPaint(vg, sun);
+        nvgFill(vg);
+
+        // Stylized layered mountain / horizon artwork
+        nvgBeginPath(vg);
+        nvgMoveTo(vg, tx, ty + size);
+        nvgLineTo(vg, tx, ty + size * 0.70f);
+        nvgLineTo(vg, tx + size * 0.34f, ty + size * 0.48f);
+        nvgLineTo(vg, tx + size * 0.66f, ty + size * 0.72f);
+        nvgLineTo(vg, tx + size, ty + size * 0.56f);
+        nvgLineTo(vg, tx + size, ty + size);
+        nvgClosePath(vg);
+        nvgFillColor(vg, nvgRGBA(13, 34, 78, 155));
+        nvgFill(vg);
+
+        nvgBeginPath(vg);
+        nvgMoveTo(vg, tx, ty + size);
+        nvgLineTo(vg, tx, ty + size * 0.80f);
+        nvgLineTo(vg, tx + size * 0.45f, ty + size * 0.64f);
+        nvgLineTo(vg, tx + size, ty + size * 0.84f);
+        nvgLineTo(vg, tx + size, ty + size);
+        nvgClosePath(vg);
+        nvgFillColor(vg, nvgRGBA(10, 22, 48, 200));
+        nvgFill(vg);
+
+        const int fontId = brls::Application::getFont(brls::FONT_REGULAR);
+        const float pad = 11.0f * s;
+
+        // 1. Top-left: Online player pill (emerald normally, cyan accent when friends enabled)
+        //    OR OpenPak twin-dot supported mark when badges are off & supported_marks is on
+        if (m_settings.badges) {
+            const float ph = 42.0f * s;
+            const float pw = 80.0f * s;
+            const float px = tx + pad;
+            const float py = ty + pad;
+            const float pr = ph * 0.5f;
+
+            nvgBeginPath(vg);
+            nvgRoundedRect(vg, px, py + 2.5f * s, pw, ph, pr);
+            nvgFillColor(vg, nvgRGBA(0, 0, 0, 120));
+            nvgFill(vg);
+
+            nvgBeginPath(vg);
+            nvgRoundedRect(vg, px, py, pw, ph, pr);
+            nvgFillColor(vg, m_settings.friends ? nvgRGBA(12, 26, 40, 232) : nvgRGBA(16, 21, 31, 226));
+            nvgFill(vg);
+
+            nvgBeginPath(vg);
+            nvgRoundedRect(vg, px + 0.5f, py + 0.5f, pw - 1.0f, ph - 1.0f, pr);
+            nvgStrokeColor(vg, m_settings.friends ? nvgRGBA(56, 210, 255, 220) : nvgRGBA(255, 255, 255, 76));
+            nvgStrokeWidth(vg, m_settings.friends ? 1.5f : 1.1f);
+            nvgStroke(vg);
+
+            const float dotR = 7.2f * s;
+            const float dotX = px + 19.0f * s;
+            const float dotY = py + ph * 0.5f;
+            nvgBeginPath(vg);
+            nvgCircle(vg, dotX, dotY, dotR);
+            nvgFillColor(vg, m_settings.friends ? nvgRGB(56, 210, 255) : nvgRGB(34, 211, 107));
+            nvgFill(vg);
+
+            nvgFontFaceId(vg, fontId);
+            nvgFontSize(vg, ph * 0.62f);
+            nvgTextAlign(vg, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
+            nvgFillColor(vg, nvgRGB(255, 255, 255));
+            nvgText(vg, dotX + dotR + 8.0f * s, dotY + 0.5f, "12", nullptr);
+        } else if (m_settings.supported_marks) {
+            const float ph = 28.0f * s;
+            const float pw = 46.0f * s;
+            const float px = tx + pad;
+            const float py = ty + pad;
+            const float pr = ph * 0.5f;
+
+            nvgBeginPath(vg);
+            nvgRoundedRect(vg, px, py, pw, ph, pr);
+            nvgFillColor(vg, nvgRGBA(15, 32, 46, 210));
+            nvgFill(vg);
+
+            nvgBeginPath(vg);
+            nvgRoundedRect(vg, px + 0.5f, py + 0.5f, pw - 1.0f, ph - 1.0f, pr);
+            nvgStrokeColor(vg, nvgRGBA(36, 210, 198, 175));
+            nvgStrokeWidth(vg, 1.1f);
+            nvgStroke(vg);
+
+            nvgBeginPath(vg);
+            nvgCircle(vg, px + pw * 0.34f, py + ph * 0.5f, 4.8f * s);
+            nvgFillColor(vg, nvgRGB(36, 224, 208));
+            nvgFill(vg);
+
+            nvgBeginPath(vg);
+            nvgCircle(vg, px + pw * 0.66f, py + ph * 0.5f, 4.8f * s);
+            nvgFillColor(vg, nvgRGB(242, 248, 255));
+            nvgFill(vg);
+        }
+
+        // 2. Top-right: Coral-gold "EVENT" pill
+        if (m_settings.event_tags) {
+            const float ph = 34.0f * s;
+            const float pw = 80.0f * s;
+            const float px = tx + size - pad - pw;
+            const float py = ty + pad;
+            const float pr = ph * 0.5f;
+
+            nvgBeginPath(vg);
+            nvgRoundedRect(vg, px, py + 2.0f * s, pw, ph, pr);
+            nvgFillColor(vg, nvgRGBA(0, 0, 0, 110));
+            nvgFill(vg);
+
+            NVGpaint ep = nvgLinearGradient(vg, px, py, px, py + ph,
+                                            nvgRGB(242, 100, 48), nvgRGB(232, 146, 36));
+            nvgBeginPath(vg);
+            nvgRoundedRect(vg, px, py, pw, ph, pr);
+            nvgFillPaint(vg, ep);
+            nvgFill(vg);
+
+            nvgBeginPath(vg);
+            nvgRoundedRect(vg, px + 0.5f, py + 0.5f, pw - 1.0f, ph - 1.0f, pr);
+            nvgStrokeColor(vg, nvgRGBA(255, 240, 200, 170));
+            nvgStrokeWidth(vg, 1.0f);
+            nvgStroke(vg);
+
+            nvgFontFaceId(vg, fontId);
+            nvgFontSize(vg, ph * 0.56f);
+            nvgTextAlign(vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
+            nvgFillColor(vg, nvgRGB(255, 255, 255));
+            nvgText(vg, px + pw * 0.5f, py + ph * 0.52f, "EVENT", nullptr);
+        }
+
+        // 3. Bottom-right: Amber upward-arrow update badge
+        if (m_settings.update_badges) {
+            const float cr = 18.0f * s;
+            const float cx = tx + size - pad - cr;
+            const float cy = ty + size - pad - cr;
+
+            nvgBeginPath(vg);
+            nvgCircle(vg, cx, cy + 2.0f * s, cr);
+            nvgFillColor(vg, nvgRGBA(0, 0, 0, 115));
+            nvgFill(vg);
+
+            nvgBeginPath(vg);
+            nvgCircle(vg, cx, cy, cr);
+            nvgFillColor(vg, nvgRGB(245, 166, 26));
+            nvgFill(vg);
+
+            nvgBeginPath(vg);
+            nvgCircle(vg, cx, cy, cr - 0.5f);
+            nvgStrokeColor(vg, nvgRGBA(255, 248, 224, 195));
+            nvgStrokeWidth(vg, 1.1f);
+            nvgStroke(vg);
+
+            // Upward arrow glyph
+            nvgBeginPath(vg);
+            nvgMoveTo(vg, cx, cy + 7.5f * s);
+            nvgLineTo(vg, cx, cy - 7.5f * s);
+            nvgMoveTo(vg, cx - 6.5f * s, cy - 1.0f * s);
+            nvgLineTo(vg, cx, cy - 7.5f * s);
+            nvgLineTo(vg, cx + 6.5f * s, cy - 1.0f * s);
+            nvgStrokeColor(vg, nvgRGB(22, 24, 30));
+            nvgStrokeWidth(vg, 3.0f * s);
+            nvgLineCap(vg, NVG_ROUND);
+            nvgLineJoin(vg, NVG_ROUND);
+            nvgStroke(vg);
+        }
+
+        nvgRestore(vg);
+
+        // Crisp Switch HOME tile frame
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, tx + 0.75f, ty + 0.75f, size - 1.5f, size - 1.5f, r);
+        nvgStrokeColor(vg, nvgRGBA(255, 255, 255, 58));
+        nvgStrokeWidth(vg, 1.5f);
+        nvgStroke(vg);
+    }
+
+private:
+    openpak_home_settings m_settings{};
+    float m_tileSize = 144.0f;
+};
+
+class HomeBarPreviewView : public brls::View {
+public:
+    explicit HomeBarPreviewView(int theme) : m_theme(theme) {
+        setWidth(256);
+        setHeight(68);
+        setFocusable(false);
+    }
+
+    void setTheme(int theme) {
+        m_theme = theme;
+    }
+
+    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style, brls::FrameContext*) override {
+        NVGcolor shopBg, commBg, rewBg;
+        const char* labels[3];
+        if (m_theme == OPENPAK_HOME_THEME_MIDNIGHT) {
+            shopBg = nvgRGB(56, 72, 96);
+            commBg = nvgRGB(45, 58, 78);
+            rewBg  = nvgRGB(96, 146, 178);
+            labels[0] = "eShop"; labels[1] = "Community"; labels[2] = "Rewards";
+        } else if (m_theme == OPENPAK_HOME_THEME_NEON) {
+            shopBg = nvgRGB(138, 66, 255);
+            commBg = nvgRGB(0, 195, 255);
+            rewBg  = nvgRGB(0, 212, 150);
+            labels[0] = "eShop"; labels[1] = "Community"; labels[2] = "Rewards";
+        } else if (m_theme == OPENPAK_HOME_THEME_STOCK) {
+            shopBg = nvgRGB(240, 134, 24);
+            commBg = nvgRGB(224, 52, 46);
+            rewBg  = nvgRGB(218, 36, 44);
+            labels[0] = "eShop"; labels[1] = "News"; labels[2] = "NSO";
+        } else {
+            shopBg = nvgRGB(28, 166, 158);
+            commBg = nvgRGB(32, 122, 224);
+            rewBg  = nvgRGB(238, 154, 34);
+            labels[0] = "eShop"; labels[1] = "Community"; labels[2] = "Rewards";
+        }
+
+        NVGcolor cols[3] = { shopBg, commBg, rewBg };
+        const char* glyphs[3] = { "S", "C", "R" };
+        if (m_theme == OPENPAK_HOME_THEME_STOCK) {
+            glyphs[0] = "E"; glyphs[1] = "N"; glyphs[2] = "+";
+        }
+
+        const int fontId = brls::Application::getFont(brls::FONT_REGULAR);
+        const float r = 20.0f;
+        const float cy = y + 24.0f;
+        const float step = width / 3.0f;
+
+        for (int i = 0; i < 3; ++i) {
+            const float cx = x + step * (i + 0.5f);
+            nvgBeginPath(vg);
+            nvgCircle(vg, cx, cy, r);
+            nvgFillColor(vg, cols[i]);
+            nvgFill(vg);
+
+            nvgBeginPath(vg);
+            nvgCircle(vg, cx, cy, r - 0.5f);
+            nvgStrokeColor(vg, nvgRGBA(255, 255, 255, 75));
+            nvgStrokeWidth(vg, 1.2f);
+            nvgStroke(vg);
+
+            nvgFontFaceId(vg, fontId);
+            nvgFontSize(vg, 18.0f);
+            nvgTextAlign(vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
+            nvgFillColor(vg, nvgRGB(255, 255, 255));
+            nvgText(vg, cx, cy + 1.0f, glyphs[i], nullptr);
+
+            nvgFontSize(vg, 12.0f);
+            nvgFillColor(vg, subtitleColor());
+            nvgText(vg, cx, y + height - 8.0f, labels[i], nullptr);
+        }
+    }
+
+private:
+    int m_theme = OPENPAK_HOME_THEME_CLASSIC;
+};
+
+brls::Box* buildAboutCardWithTilePreview(const AboutCardInfo& info, const openpak_home_settings& previewCfg, const std::string& caption) {
+    auto* outer = new brls::Box(brls::Axis::ROW);
+    outer->setAlignItems(brls::AlignItems::CENTER);
+    outer->setPadding(14, 18, 14, 18);
+    outer->setMarginTop(18);
+    outer->setCornerRadius(8);
+    outer->setBackgroundColor(brls::Application::getTheme()["brls/sidebar/background"]);
+
+    auto* left = new brls::Box(brls::Axis::COLUMN);
+    left->setGrow(1.0f);
+    left->setMarginRight(20);
+
+    auto* head = new brls::Label();
+    head->setText(info.heading);
+    head->setFontSize(16);
+    head->setTextColor(brls::Application::getTheme()["brls/accent"]);
+    head->setMarginBottom(8);
+    left->addView(head);
+
+    auto addFact = [left](const std::string& k, const std::string& v, bool last) {
+        auto* row = new brls::Box(brls::Axis::ROW);
+        row->setAlignItems(brls::AlignItems::FLEX_START);
+        if (!last) row->setMarginBottom(6);
+
+        auto* kl = new brls::Label();
+        kl->setText(k);
+        kl->setFontSize(16);
+        kl->setWidth(155);
+        kl->setMarginRight(10);
+        row->addView(kl);
+
+        auto* vl = new brls::Label();
+        vl->setText(v);
+        vl->setFontSize(16);
+        vl->setTextColor(subtitleColor());
+        vl->setGrow(1.0f);
+        row->addView(vl);
+
+        left->addView(row);
+    };
+
+    addFact("What it does", info.doesText, false);
+    addFact("What it doesn't", info.doesntText, false);
+    addFact(info.noteLabel, info.noteText, true);
+    outer->addView(left);
+
+    auto* right = new brls::Box(brls::Axis::COLUMN);
+    right->setAlignItems(brls::AlignItems::CENTER);
+    right->setWidth(196);
+
+    right->addView(new BadgeTilePreviewView(previewCfg, 136.0f));
+
+    auto* cap = new brls::Label();
+    cap->setText(caption);
+    cap->setFontSize(13);
+    cap->setTextColor(subtitleColor());
+    cap->setHorizontalAlign(brls::HorizontalAlign::CENTER);
+    cap->setMarginTop(8);
+    right->addView(cap);
+
+    outer->addView(right);
+    return outer;
+}
+
 void openGuideModal(const GuideEntry& guide) {
     auto* root = new brls::Box(brls::Axis::COLUMN);
     root->setAlignItems(brls::AlignItems::STRETCH);
@@ -905,6 +1284,229 @@ private:
 };
 
 // ============================================================================
+// Dedicated HOME Screen Settings (Instant Live Apply + Theme Selector)
+// ============================================================================
+class HomeSettingsView : public brls::Box {
+public:
+    explicit HomeSettingsView(std::function<void()> onSaved = nullptr)
+        : m_onSaved(std::move(onSaved)) {
+        this->setAxis(brls::Axis::COLUMN);
+        this->setAlignItems(brls::AlignItems::STRETCH);
+
+        openpak_home_settings_load(&m_settings);
+
+        auto* scroll = new brls::ScrollingFrame();
+        scroll->setGrow(1.0f);
+
+        auto* content = new brls::Box(brls::Axis::COLUMN);
+        content->setPadding(24, 80, 28, 80);
+
+        auto* intro = new brls::Label();
+        intro->setText("Customize live game tiles, event alerts, and HOME bar icons. "
+                       "Tile changes apply immediately on your HOME screen with no reboot needed.");
+        intro->setFontSize(16);
+        intro->setTextColor(subtitleColor());
+        intro->setMarginBottom(16);
+        content->addView(intro);
+
+        // Live preview card (tile + bottom-bar icon theme)
+        auto* card = new brls::Box(brls::Axis::ROW);
+        card->setAlignItems(brls::AlignItems::CENTER);
+        card->setPadding(16, 22, 16, 22);
+        card->setMarginBottom(18);
+        card->setCornerRadius(10);
+        card->setBackgroundColor(brls::Application::getTheme()["brls/sidebar/background"]);
+
+        m_tilePreview = new BadgeTilePreviewView(m_settings, 136.0f);
+        card->addView(m_tilePreview);
+
+        auto* mid = new brls::Box(brls::Axis::COLUMN);
+        mid->setGrow(1.0f);
+        mid->setMarginLeft(22);
+        mid->setMarginRight(20);
+
+        auto* prevHdr = new brls::Label();
+        prevHdr->setText("LIVE HOME PREVIEW");
+        prevHdr->setFontSize(14);
+        prevHdr->setTextColor(brls::Application::getTheme()["brls/accent"]);
+        prevHdr->setMarginBottom(6);
+        mid->addView(prevHdr);
+
+        m_hintLabel = new brls::Label();
+        m_hintLabel->setFontSize(14);
+        m_hintLabel->setTextColor(subtitleColor());
+        mid->addView(m_hintLabel);
+
+        card->addView(mid);
+
+        auto* barCol = new brls::Box(brls::Axis::COLUMN);
+        barCol->setAlignItems(brls::AlignItems::CENTER);
+
+        auto* barHdr = new brls::Label();
+        barHdr->setText("HOME BAR ICONS");
+        barHdr->setFontSize(13);
+        barHdr->setTextColor(subtitleColor());
+        barHdr->setMarginBottom(6);
+        barCol->addView(barHdr);
+
+        m_barPreview = new HomeBarPreviewView(m_settings.home_theme);
+        barCol->addView(m_barPreview);
+        card->addView(barCol);
+
+        content->addView(card);
+
+        // Live tile & alert toggles
+        auto* liveHdr = new brls::Header();
+        liveHdr->setTitle("Live Game Tiles & Alerts (Instant — No Reboot)");
+        content->addView(liveHdr);
+
+        m_cellBadges = addToggle(content, "Online player count badge",
+            "Shows how many OpenPak players are currently online in the top-left corner of game tiles.",
+            m_settings.badges, [this](bool v) { m_settings.badges = v; saveAndApply(false); });
+
+        m_cellFriends = addToggle(content, "Highlight games friends are playing",
+            "Highlights the badge in blue when your OpenPak friends are playing that game.",
+            m_settings.friends, [this](bool v) { m_settings.friends = v; saveAndApply(false); });
+
+        m_cellEvents = addToggle(content, "Live event tags",
+            "Shows an EVENT tag in the top-right corner when a weekend event or tournament is active.",
+            m_settings.event_tags, [this](bool v) { m_settings.event_tags = v; saveAndApply(false); });
+
+        m_cellUpdates = addToggle(content, "App update badges",
+            "Shows a small amber arrow in the bottom-right corner when a newer OpenPak app version is out.",
+            m_settings.update_badges, [this](bool v) { m_settings.update_badges = v; saveAndApply(false); });
+
+        m_cellSupported = addToggle(content, "OpenPak supported corner mark",
+            "Shows a subtle OpenPak mark on supported games even when nobody is online right now.",
+            m_settings.supported_marks, [this](bool v) { m_settings.supported_marks = v; saveAndApply(false); });
+
+        m_cellToasts = addToggle(content, "Live event pop-up alerts",
+            "Shows a quick top-left HOME notification whenever a new OpenPak live event starts.",
+            m_settings.toasts, [this](bool v) { m_settings.toasts = v; saveAndApply(false); });
+
+        // HOME bar icon theme
+        auto* lookHdr = new brls::Header();
+        lookHdr->setTitle("HOME Bar Appearance (Applies After Reboot)");
+        lookHdr->setMarginTop(14);
+        content->addView(lookHdr);
+
+        m_cellTheme = new brls::SelectorCell();
+        m_cellTheme->init(
+            "HOME bar icon theme",
+            { "OpenPak Classic", "Midnight Minimal", "Vibrant Neon", "Stock Nintendo Icons" },
+            m_settings.home_theme,
+            [this](int selected) {
+                m_settings.home_theme = selected;
+                saveAndApply(true);
+            });
+        m_cellTheme->getFocusEvent()->subscribe([this](brls::View*) {
+            if (m_hintLabel) {
+                m_hintLabel->setText("Choose colors for the OpenPak eShop, Community, and Rewards HOME buttons, or keep Nintendo's stock icons.");
+            }
+        });
+        content->addView(m_cellTheme);
+
+        // Reset defaults
+        auto* resetCell = new brls::DetailCell();
+        resetCell->setText("Reset HOME settings to defaults");
+        resetCell->setDetailText("Classic");
+        resetCell->registerClickAction([this](brls::View*) {
+            openpak_home_settings_defaults(&m_settings);
+            syncControls();
+            saveAndApply(true);
+            return true;
+        });
+        resetCell->getFocusEvent()->subscribe([this](brls::View*) {
+            if (m_hintLabel) {
+                m_hintLabel->setText("Restores the recommended OpenPak HOME defaults and Classic icon theme.");
+            }
+        });
+        content->addView(resetCell);
+
+        scroll->setContentView(content);
+        this->addView(scroll);
+
+        scroll->registerAction(openpak_tr(STR_HINT_BACK), brls::ControllerButton::BUTTON_B, [this](brls::View*) {
+            this->dismiss();
+            return true;
+        });
+
+        refreshPreview();
+        brls::Application::giveFocus(m_cellBadges);
+    }
+
+private:
+    openpak_home_settings m_settings{};
+    std::function<void()> m_onSaved;
+    BadgeTilePreviewView* m_tilePreview = nullptr;
+    HomeBarPreviewView*   m_barPreview  = nullptr;
+    brls::Label*          m_hintLabel   = nullptr;
+    brls::BooleanCell*    m_cellBadges    = nullptr;
+    brls::BooleanCell*    m_cellFriends   = nullptr;
+    brls::BooleanCell*    m_cellEvents    = nullptr;
+    brls::BooleanCell*    m_cellUpdates   = nullptr;
+    brls::BooleanCell*    m_cellSupported = nullptr;
+    brls::BooleanCell*    m_cellToasts    = nullptr;
+    brls::SelectorCell*   m_cellTheme     = nullptr;
+
+    brls::BooleanCell* addToggle(brls::Box* parent, const std::string& title, const std::string& hint,
+                                 bool initial, std::function<void(bool)> onChanged) {
+        auto* cell = new brls::BooleanCell();
+        cell->init(title, initial, std::move(onChanged));
+        cell->getFocusEvent()->subscribe([this, hint](brls::View*) {
+            if (m_hintLabel) m_hintLabel->setText(hint);
+        });
+        parent->addView(cell);
+        return cell;
+    }
+
+    void syncControls() {
+        if (m_cellBadges)    m_cellBadges->setOn(m_settings.badges, false);
+        if (m_cellFriends)   m_cellFriends->setOn(m_settings.friends, false);
+        if (m_cellEvents)    m_cellEvents->setOn(m_settings.event_tags, false);
+        if (m_cellUpdates)   m_cellUpdates->setOn(m_settings.update_badges, false);
+        if (m_cellSupported) m_cellSupported->setOn(m_settings.supported_marks, false);
+        if (m_cellToasts)    m_cellToasts->setOn(m_settings.toasts, false);
+        if (m_cellTheme)     m_cellTheme->setSelection(m_settings.home_theme, true);
+    }
+
+    void refreshPreview() {
+        if (m_tilePreview) m_tilePreview->setSettings(m_settings);
+        if (m_barPreview)  m_barPreview->setTheme(m_settings.home_theme);
+    }
+
+    void saveAndApply(bool fromThemeAction) {
+        refreshPreview();
+        bool themeChanged = false;
+        if (openpak_home_settings_apply_live(&m_settings, &themeChanged)) {
+            if (themeChanged || fromThemeAction) {
+                brls::Application::notify("Saved! Icon theme takes effect after reboot.");
+            } else {
+                brls::Application::notify("Updated live on HOME — no reboot needed.");
+            }
+            if (m_onSaved) m_onSaved();
+        } else {
+            brls::Application::notify("Could not save HOME settings. Check your SD card.");
+        }
+    }
+};
+
+class HomeSettingsActivity : public brls::Activity {
+public:
+    explicit HomeSettingsActivity(std::function<void()> onSaved = nullptr)
+        : m_onSaved(std::move(onSaved)) {}
+
+    brls::View* createContentView() override {
+        auto* frame = new brls::AppletFrame(new HomeSettingsView(m_onSaved));
+        frame->setTitle("OpenPak HOME Settings");
+        return frame;
+    }
+
+private:
+    std::function<void()> m_onSaved;
+};
+
+// ============================================================================
 // Main Full-Screen Setup Wizard
 // ============================================================================
 class WizardView : public brls::Box {
@@ -938,6 +1540,8 @@ public:
                 m_bootMode = OPENPAK_BOOT_MORE_CONFIGS;
             }
             m_optFetchd = !m_state->enabled || fileExists("/atmosphere/openpak-fetchd.auto");
+            openpak_home_settings_load(&m_homeSettings);
+            m_optBadges = openpak_online_badges_enabled();
         }
 
         auto* scroll = new brls::ScrollingFrame();
@@ -974,6 +1578,13 @@ public:
         this->addView(scroll);
 
         m_scroll = scroll;
+        scroll->registerAction("HOME Settings", brls::ControllerButton::BUTTON_X, [this](brls::View*) {
+            brls::Application::pushActivity(new HomeSettingsActivity([this]() {
+                openpak_home_settings_load(&m_homeSettings);
+                m_optBadges = openpak_online_badges_enabled();
+            }));
+            return true;
+        });
         scroll->registerAction(openpak_tr(STR_HINT_DIAGNOSTICS), brls::ControllerButton::BUTTON_Y, [this](brls::View*) {
             brls::Application::pushActivity(new DiagnosticsActivity(m_state));
             return true;
@@ -1011,8 +1622,13 @@ public:
                 renderStep(true);
                 return true;
             }
+            if (m_step == STEP_BADGES) {
+                m_step = STEP_UPDATES;
+                renderStep(true);
+                return true;
+            }
             if (m_step == STEP_REVIEW) {
-                m_step = m_wantOpenPak ? STEP_UPDATES : STEP_NETWORK;
+                m_step = m_wantOpenPak ? (m_optFetchd ? STEP_BADGES : STEP_UPDATES) : STEP_NETWORK;
                 renderStep(true);
                 return true;
             }
@@ -1040,11 +1656,12 @@ private:
         STEP_HEKATE = 3,
         STEP_ALBUM = 4,
         STEP_UPDATES = 5,
-        STEP_REVIEW = 6,
-        STEP_ATMOSPHERE_CHECK = 7,
-        STEP_CUSTOM_HOME_WARN = 8,
-        STEP_APPLYING = 9,
-        STEP_DONE = 10,
+        STEP_BADGES = 6,
+        STEP_REVIEW = 7,
+        STEP_ATMOSPHERE_CHECK = 8,
+        STEP_CUSTOM_HOME_WARN = 9,
+        STEP_APPLYING = 10,
+        STEP_DONE = 11,
     };
 
     std::shared_ptr<PatcherState> m_state;
@@ -1061,6 +1678,8 @@ private:
     openpak_boot_mode m_bootMode = OPENPAK_BOOT_LAUNCH_ONLY;
     bool m_optAlbum = true;
     bool m_optFetchd = true;
+    bool m_optBadges = true;
+    openpak_home_settings m_homeSettings{};
 
     bool m_lastSuccess = false;
     std::string m_lastHeadline;
@@ -1080,6 +1699,13 @@ private:
         if (!m_aboutHost) return;
         m_aboutHost->clearViews(true);
         m_aboutHost->addView(buildAboutCard(info));
+        m_aboutHost->setVisibility(brls::Visibility::VISIBLE);
+    }
+
+    void setAboutCardWithTilePreview(const AboutCardInfo& info, const openpak_home_settings& previewCfg, const std::string& caption) {
+        if (!m_aboutHost) return;
+        m_aboutHost->clearViews(true);
+        m_aboutHost->addView(buildAboutCardWithTilePreview(info, previewCfg, caption));
         m_aboutHost->setVisibility(brls::Visibility::VISIBLE);
     }
 
@@ -1119,6 +1745,41 @@ private:
         if (selected) {
             m_selectedOption = cell;
             setAboutCard(about);
+        }
+        return cell;
+    }
+
+    brls::View* addBadgeOptionRow(
+        const std::string& heading,
+        const std::string& detail,
+        const AboutCardInfo& about,
+        const openpak_home_settings& previewCfg,
+        const std::string& previewCaption,
+        bool selected,
+        std::function<void()> onClick) {
+        auto* cell = new brls::RadioCell();
+        cell->title->setText(heading);
+        if (!detail.empty()) {
+            auto* value = new brls::Label();
+            value->setText(detail);
+            value->setFontSize(18);
+            value->setMarginRight(18);
+            value->setTextColor(subtitleColor());
+            cell->addView(value, 1);
+        }
+        cell->getFocusEvent()->subscribe([this, about, previewCfg, previewCaption](brls::View*) {
+            setAboutCardWithTilePreview(about, previewCfg, previewCaption);
+        });
+        cell->setSelected(selected);
+        cell->registerClickAction([cb = std::move(onClick)](brls::View*) {
+            cb();
+            return true;
+        });
+        cell->updateActionHint(brls::BUTTON_A, "Next");
+        m_stepBody->addView(cell);
+        if (selected) {
+            m_selectedOption = cell;
+            setAboutCardWithTilePreview(about, previewCfg, previewCaption);
         }
         return cell;
     }
@@ -1350,7 +2011,13 @@ private:
     void renderStep(bool refocus) {
         const bool numbered = m_step <= STEP_REVIEW &&
                               (m_step != STEP_REVIEW || m_wantOpenPak);
-        m_progress->setText(numbered ? std::to_string(m_step + 1) + "/7" : "");
+        if (numbered) {
+            const int totalSteps = m_optFetchd ? 8 : 7;
+            const int displayStep = (!m_optFetchd && m_step == STEP_REVIEW) ? 7 : (static_cast<int>(m_step) + 1);
+            m_progress->setText(std::to_string(displayStep) + "/" + std::to_string(totalSteps));
+        } else {
+            m_progress->setText("");
+        }
 
         if (m_step == STEP_APPLYING || m_step == STEP_DONE) {
             showStatusPage();
@@ -1441,6 +2108,30 @@ private:
                     m_step = STEP_REVIEW;
                     renderStep(true);
                 });
+
+            if (enabled) {
+                auto* hsCell = new brls::DetailCell();
+                hsCell->setText("OpenPak HOME Settings");
+                hsCell->setDetailText("Live badges & themes");
+                hsCell->getFocusEvent()->subscribe([this](brls::View*) {
+                    setAboutCard({
+                        "ABOUT: OPENPAK HOME SETTINGS",
+                        "Toggle live online counts, friend highlights, event tags, update arrows, pop-up alerts, and HOME bar icon themes.",
+                        "Never restarts your console for live tile toggles — changes show up on HOME right away.",
+                        "Quick tip",
+                        "You can also press X from any setup screen to open HOME Settings directly."
+                    });
+                });
+                hsCell->registerClickAction([this](brls::View*) {
+                    brls::Application::pushActivity(new HomeSettingsActivity([this]() {
+                        openpak_home_settings_load(&m_homeSettings);
+                        m_optBadges = openpak_online_badges_enabled();
+                    }));
+                    return true;
+                });
+                hsCell->updateActionHint(brls::BUTTON_A, "Open");
+                m_stepBody->addView(hsCell);
+            }
         } else if (m_step == STEP_ATMOSPHERE_CHECK) {
             if (stock_st == OPENPAK_STOCK_CUSTOM) {
                 m_stepHeader->setText("Custom Atmosphère detected");
@@ -1751,14 +2442,14 @@ private:
                 "Update automatically",
                 "Recommended",
                 { "ABOUT: UPDATE AUTOMATICALLY",
-                  "Keeps your Switch ready for newly supported OpenPak games automatically in the background whenever you're online.",
+                  "Keeps your Switch ready for newly supported OpenPak games automatically in the background whenever you're online, and lets you show live online player badges on HOME.",
                   "Never changes your own settings, never runs offline, and doesn't slow down your Switch.",
                   "Clean removal",
                   "Switching back to Nintendo removes it completely." },
                 m_optFetchd,
                 [this]() {
                     m_optFetchd = true;
-                    m_step = STEP_REVIEW;
+                    m_step = STEP_BADGES;
                     renderStep(true);
                 });
 
@@ -1767,12 +2458,85 @@ private:
                 "Nothing in background",
                 { "ABOUT: MANUAL UPDATES ONLY",
                   "Sets up today's supported OpenPak games once with nothing running in the background.",
-                  "Never checks for updates on its own or runs in the background.",
+                  "Never checks for updates on its own and turns off live online player badges on HOME tiles.",
                   "Good to know",
                   "When OpenPak adds new games later, just open Switch Patcher and apply once to get them." },
                 !m_optFetchd,
                 [this]() {
                     m_optFetchd = false;
+                    m_step = STEP_REVIEW;
+                    renderStep(true);
+                });
+        } else if (m_step == STEP_BADGES) {
+            m_stepHeader->setText("HOME screen live features");
+            m_summary->setText("Choose how OpenPak displays live players, friends, events, and updates on your Switch HOME screen.");
+
+            openpak_home_settings presetFull{};
+            openpak_home_settings_defaults(&presetFull);
+            presetFull.home_theme = m_homeSettings.home_theme;
+
+            openpak_home_settings presetQuiet = presetFull;
+            presetQuiet.toasts = false;
+
+            openpak_home_settings presetStock{};
+            presetStock.home_theme = m_homeSettings.home_theme;
+
+            const bool isFull = m_homeSettings.badges && m_homeSettings.toasts;
+            const bool isQuiet = m_homeSettings.badges && !m_homeSettings.toasts;
+            const bool isStock = !m_homeSettings.badges &&
+                                 !m_homeSettings.event_tags && !m_homeSettings.update_badges &&
+                                 !m_homeSettings.supported_marks && !m_homeSettings.toasts;
+
+            firstFocus = addBadgeOptionRow(
+                "Full Live HOME",
+                "Recommended",
+                { "ABOUT: FULL LIVE HOME",
+                  "Shows live player counts (blue when friends are playing), EVENT tags, update arrows, and live event alerts.",
+                  "Never modifies your games or saves, and leaves games with nobody online completely untouched.",
+                  "Customizable",
+                  "Fine-tune any toggle or pick a HOME bar icon theme anytime in OpenPak HOME Settings (press X)." },
+                presetFull,
+                "Badges + event alerts",
+                isFull,
+                [this, presetFull]() {
+                    m_homeSettings = presetFull;
+                    m_optBadges = true;
+                    m_step = STEP_REVIEW;
+                    renderStep(true);
+                });
+
+            addBadgeOptionRow(
+                "Quiet Badges Only",
+                "Icons only",
+                { "ABOUT: QUIET BADGES ONLY",
+                  "Shows live player counts, friend highlights, EVENT tags, and update arrows on game tiles.",
+                  "Live events appear on tiles without pop-up alerts.",
+                  "Customizable",
+                  "You can turn individual badges on or off live anytime in HOME Settings without rebooting." },
+                presetQuiet,
+                "Badges on tiles only",
+                isQuiet,
+                [this, presetQuiet]() {
+                    m_homeSettings = presetQuiet;
+                    m_optBadges = true;
+                    m_step = STEP_REVIEW;
+                    renderStep(true);
+                });
+
+            addBadgeOptionRow(
+                "Keep Everything Stock",
+                "All off",
+                { "ABOUT: KEEP EVERYTHING STOCK",
+                  "Leaves every game icon on your HOME screen completely untouched, with no live event pop-ups.",
+                  "Never fetches live player counts or overlays anything on your HOME screen.",
+                  "Good to know",
+                  "You can still see who is online anytime on openpak.org or turn this on later in HOME Settings." },
+                presetStock,
+                "Completely stock",
+                isStock,
+                [this, presetStock]() {
+                    m_homeSettings = presetStock;
+                    m_optBadges = false;
                     m_step = STEP_REVIEW;
                     renderStep(true);
                 });
@@ -1796,6 +2560,15 @@ private:
                 reviewBox->addView(makeStaticInfoRow(
                     "New game updates",
                     m_optFetchd ? "Update automatically" : "Manual updates only"));
+                std::string homeSummary = "Off (requires automatic updates)";
+                if (m_optFetchd) {
+                    if (m_homeSettings.badges && m_homeSettings.toasts) homeSummary = "Full Live HOME";
+                    else if (m_homeSettings.badges) homeSummary = "Quiet Badges Only";
+                    else if (m_optBadges) homeSummary = "Custom (HOME Settings)";
+                    else homeSummary = "Keep Everything Stock";
+                }
+                reviewBox->addView(makeStaticInfoRow("HOME live features", homeSummary));
+                reviewBox->addView(makeStaticInfoRow("HOME bar icons", homeThemeName(m_homeSettings.home_theme)));
                 bool has_keys = fileExists("/switch/prod.keys") || fileExists("/prod.keys") ||
                                 fileExists("/config/openpak/ksp-retail-modulus.bin");
                 reviewBox->addView(makeStaticInfoRow(
@@ -1927,6 +2700,8 @@ private:
         openpak_boot_mode boot_mode = m_bootMode;
         bool opt_album = m_optAlbum;
         bool opt_fetchd = m_optFetchd;
+        bool opt_badges = m_optBadges;
+        openpak_home_settings home_cfg = m_homeSettings;
         std::string ip;
         bool was_enabled = false, was_hoc = false;
         {
@@ -1939,11 +2714,14 @@ private:
         const char* mode_label = !want_openpak ? "Nintendo" : (want_hoc ? "OpenPak + HOC" : "OpenPak");
 
         auto alive = m_alive;
-        m_state->spawnWorker([this, alive, want_openpak, want_hoc, import_hoc, preview_copy, target, boot_mode, opt_album, opt_fetchd, ip, again, mode_label]() {
+        m_state->spawnWorker([this, alive, want_openpak, want_hoc, import_hoc, preview_copy, target, boot_mode, opt_album, opt_fetchd, opt_badges, home_cfg, ip, again, mode_label]() {
             char err[256]{};
             openpak_set_mmc_target(target);
             openpak_set_boot_mmc(static_cast<int>(target));
             openpak_set_boot_mode(boot_mode);
+            if (want_openpak) {
+                openpak_home_settings_save(&home_cfg);
+            }
 
             bool applied = openpak_hoc_begin_import(want_openpak && want_hoc, import_hoc ? &preview_copy : nullptr, err, sizeof(err));
             if (applied) {
@@ -1993,6 +2771,11 @@ private:
                     std::snprintf(ksp_n, sizeof(ksp_n), "%s", openpak_ksp_note());
                     if (opt_fetchd) {
                         openpak_fetchd_install(fetchd_n, sizeof(fetchd_n));
+                        if (opt_badges) {
+                            openpak_home_settings_apply_live(&home_cfg, nullptr);
+                        } else {
+                            openpak_online_badges_set(false);
+                        }
                     } else {
                         openpak_fetchd_remove(fetchd_n, sizeof(fetchd_n));
                     }

@@ -38,16 +38,20 @@ parser.add_argument('--old-store-package3',type=Path,
 parser.add_argument('--previous-store-package3',type=Path,
                     default=local(scratch/'ams-1.12.3/old-package3-openpak'),
                     help='verify upgrade from the 120-rule 1.12.2 store package')
+parser.add_argument('--home-preview-package3',type=Path,
+                    help='verify upgrade from the HOME title preview build')
 parser.add_argument('--hoc-loader', type=Path, help='exercise a combined external Loader and its removal')
 a=parser.parse_args()
+if a.home_preview_package3:
+    OLD_STORE['95c9fdb3c6c00662a0d69336e857bbf916f57021784f7113d9597d68235ba319']=(1,a.home_preview_package3)
 if a.previous_store_package3:
     OLD_STORE['be2e9e11cf0ef736e5acbf9e09bf60997421710dceff085022d9968d2a2f42de']=(1,a.previous_store_package3)
 if a.old_store_package3:
     OLD_STORE['206daf3ce38328c616163f9ffe7f3c351bcba65232432a1b84eb5265a1bcde9e']=(1,a.old_store_package3)
 # What the builder makes from the official 1.12.3 package (sha a5b37d0a…): ams_mitm alone, and
 # ams_mitm (with bsd_mitm) + Loader + fusee.
-PREVIOUS_SHA='93e556e27ccbec290f552c5d2beb3fbdc5cc168ace3c9cd406498a80dcd56c37'
-STORE_SHA='5f3420207e54ec0e9f0bb9ccc522bd58bfcd76f1dc4740afe570719ab0e719f5'
+PREVIOUS_SHA='604fa339d967056bdfb9340780e7820ce37ca93931074cf0512fdf4a6e4d447c'
+STORE_SHA='65e100d680d2d555a5495401542c8a98b03f9be08961d1efd41db0c38e23aa70'
 assert (repo/'romfs/mark.rgba').stat().st_size == 56*56*4, 'run tools/render-icon.sh'
 assert (repo/'romfs/qlaunch_brand.bin').stat().st_size == 49952, 'run tools/render-qlaunch-brand.py'
 with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
@@ -340,6 +344,9 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
     import os,re,time
     api.openpak_fetchd_install.restype=api.openpak_fetchd_remove.restype=api.openpak_fetchd_active.restype=c.c_bool
     api.openpak_fetchd_install.argtypes=api.openpak_fetchd_remove.argtypes=[c.c_char_p,c.c_int]
+    api.openpak_online_badges_enabled.restype=api.openpak_online_badges_set.restype=c.c_bool
+    api.openpak_online_badges_enabled.argtypes=[]
+    api.openpak_online_badges_set.argtypes=[c.c_bool]
     asset=(repo/'romfs/system/openpak-fetchd.nsp').read_bytes()
     recorded=re.search(r'OPENPAK_FETCHD_SHA256 "([0-9a-f]{64})"',(repo/'source/fetchd_asset.h').read_text()).group(1)
     assert hashlib.sha256(asset).hexdigest()==recorded,'romfs/system/openpak-fetchd.nsp is not the binary fetchd_asset.h records: run tools/build-fetchd.sh'
@@ -378,6 +385,10 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
     os.utime(log);(atm/'openpak-fetchd.stop').write_bytes(b'');assert not api.openpak_fetchd_active();(atm/'openpak-fetchd.stop').unlink()
     (atm/'openpak-fetchd.auto').unlink();assert not api.openpak_fetchd_active()
     (atm/'openpak-fetchd.auto').write_bytes(b'');assert api.openpak_fetchd_active()
+    assert api.openpak_online_badges_enabled()
+    assert api.openpak_online_badges_set(False) and not api.openpak_online_badges_enabled() and (atm/'openpak-fetchd.nobadges').exists()
+    assert api.openpak_online_badges_set(True) and api.openpak_online_badges_enabled() and not (atm/'openpak-fetchd.nobadges').exists()
+    assert api.openpak_online_badges_set(False)
     # Everything fetchd and its debugging leave behind, then removal: only the console's own files remain.
     for junk in ['openpak-fetchd.enable','openpak-fetchd.write','openpak-fetchd.dry','openpak-fetchd.running','openpak-fetchd.stop',
                  'openpak-fetchd.stage','openpak-fetchd.delay','openpak-fetchd.log.1','hosts/default.txt.openpak-prev',
@@ -1114,3 +1125,46 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
         assert b'kip1patch=openpak_ksp' in boot.read_bytes()
         assert api.openpak_system_remove(err,256) and patches.read_bytes()==user and boot.read_bytes()==ipl
         print('PASS: Save Data Cloud runtime extraction: missing/wrong prod.keys, dry run does not cache, valid prod.keys extracts and caches modulus')
+
+        # 5. HOME screen settings persistence + all 4 HOME bar icon themes + CRC32 validation.
+        import zlib
+        class HomeSettings(c.Structure):
+            _fields_=[
+                ('badges',c.c_bool),('friends',c.c_bool),
+                ('event_tags',c.c_bool),('update_badges',c.c_bool),('supported_marks',c.c_bool),
+                ('toasts',c.c_bool),('home_theme',c.c_int),
+            ]
+        api.openpak_home_settings_defaults.argtypes=[c.POINTER(HomeSettings)]
+        api.openpak_home_settings_load.argtypes=[c.POINTER(HomeSettings)]
+        api.openpak_home_settings_save.restype=c.c_bool
+        api.openpak_home_settings_save.argtypes=[c.POINTER(HomeSettings)]
+        api.openpak_home_settings_apply_live.restype=c.c_bool
+        api.openpak_home_settings_apply_live.argtypes=[c.POINTER(HomeSettings),c.POINTER(c.c_bool)]
+        hs=HomeSettings(); api.openpak_home_settings_load(c.byref(hs))
+        assert hs.badges and hs.friends and hs.event_tags and hs.update_badges and not hs.supported_marks and hs.toasts and hs.home_theme==0
+        hs.badges=False; hs.supported_marks=True; hs.home_theme=2 # Vibrant Neon
+        tc=c.c_bool(False)
+        assert api.openpak_home_settings_apply_live(c.byref(hs),c.byref(tc)) and tc.value
+        assert "title_banner" not in (root/"atmosphere/config/openpak/home_settings.ini").read_text()
+        hs2=HomeSettings(); api.openpak_home_settings_load(c.byref(hs2))
+        assert not hs2.badges and hs2.supported_marks and hs2.home_theme==2
+        brand_file=root/'atmosphere/config/openpak/qlaunch_brand.bin'
+        raw_brand=brand_file.read_bytes()
+        assert len(raw_brand)==49952 and raw_brand[:4]==b'OPQB'
+        assert struct.unpack_from('<I',raw_brand,12)[0]==(zlib.crc32(raw_brand[16:])&0xffffffff)
+        assert raw_brand[3216:3220]==bytes([0,195,255,255]) and raw_brand[49948:49952]==bytes([0,232,165,255])
+        # Midnight Minimal theme
+        hs2.home_theme=1
+        assert api.openpak_home_settings_apply_live(c.byref(hs2),c.byref(tc)) and tc.value
+        raw_mid=brand_file.read_bytes()
+        assert struct.unpack_from('<I',raw_mid,12)[0]==(zlib.crc32(raw_mid[16:])&0xffffffff)
+        assert raw_mid[3216:3220]==bytes([45,58,78,255])
+        # Stock Nintendo Icons removes qlaunch_brand.bin cleanly
+        hs2.home_theme=3
+        assert api.openpak_home_settings_apply_live(c.byref(hs2),c.byref(tc)) and tc.value
+        assert not brand_file.exists()
+        # Reset to Classic restores original romfs/qlaunch_brand.bin byte-for-byte
+        api.openpak_home_settings_defaults(c.byref(hs2))
+        assert api.openpak_home_settings_apply_live(c.byref(hs2),c.byref(tc)) and tc.value
+        assert brand_file.read_bytes()==(repo/'romfs/qlaunch_brand.bin').read_bytes()
+        print('PASS: HOME settings persistence, live apply, all 4 HOME bar icon themes, and CRC32 validation')

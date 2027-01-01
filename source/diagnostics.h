@@ -1,18 +1,22 @@
 #pragma once
+#include "clockcheck.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
 
 enum cert_result { CERT_SKIPPED, CERT_ACTIVE, CERT_INACTIVE, CERT_PROBE_ERROR };
+enum clock_result { CLOCK_SKIPPED, CLOCK_OK, CLOCK_OUT_OF_SYNC, CLOCK_CHECK_FAILED };
 enum dns_result { DNS_SKIPPED, DNS_FAILED, DNS_SAME, DNS_DISTINCT, DNS_BLOCKED };
 typedef struct {
     bool enabled, hosts_ok, reboot, online, profile, auth, udp_error, changed;
     enum cert_result cert;
+    enum clock_result clock;
+    openpak_clock_status clock_detail;
     enum dns_result dns;
     unsigned replies;
 } diagnostics;
 
-#define DIAG_ROWS 9
+#define DIAG_ROWS 10
 extern const char *const diag_labels[DIAG_ROWS];
 const char *diag_value(const diagnostics *d, int row);
 const char *diag_advice(const diagnostics *d);

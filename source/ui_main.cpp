@@ -25,6 +25,7 @@
 extern "C" {
 #include "ca.h"
 #include "ceiling.h"
+#include "clockcheck.h"
 #include "crash.h"
 #include "diagnostics.h"
 #include "hosts.h"
@@ -402,8 +403,7 @@ public:
         const int fontId = brls::Application::getFont(brls::FONT_REGULAR);
         const float pad = 11.0f * s;
 
-        // 1. Top-left: Online player pill (emerald normally, cyan accent when friends enabled)
-        //    OR OpenPak twin-dot supported mark when badges are off & supported_marks is on
+        // 1. Top-left: Online player pill (emerald normally, cyan silhouette when friends are playing)
         if (m_settings.badges) {
             const float ph = 42.0f * s;
             const float pw = 80.0f * s;
@@ -431,7 +431,14 @@ public:
             const float dotX = px + 19.0f * s;
             const float dotY = py + ph * 0.5f;
             nvgBeginPath(vg);
-            nvgCircle(vg, dotX, dotY, dotR);
+            if (m_settings.friends) {
+                nvgCircle(vg, dotX, dotY - 6.5f * s, 4.8f * s);
+                nvgMoveTo(vg, dotX - 9.0f * s, dotY + 10.0f * s);
+                nvgArc(vg, dotX, dotY + 10.0f * s, 9.0f * s, NVG_PI, 2.0f * NVG_PI, NVG_CW);
+                nvgClosePath(vg);
+            } else {
+                nvgCircle(vg, dotX, dotY, dotR);
+            }
             nvgFillColor(vg, m_settings.friends ? nvgRGB(56, 210, 255) : nvgRGB(34, 211, 107));
             nvgFill(vg);
 
@@ -440,73 +447,38 @@ public:
             nvgTextAlign(vg, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
             nvgFillColor(vg, nvgRGB(255, 255, 255));
             nvgText(vg, dotX + dotR + 8.0f * s, dotY + 0.5f, "12", nullptr);
-        } else if (m_settings.supported_marks) {
-            const float ph = 28.0f * s;
-            const float pw = 46.0f * s;
-            const float px = tx + pad;
-            const float py = ty + pad;
-            const float pr = ph * 0.5f;
-
-            nvgBeginPath(vg);
-            nvgRoundedRect(vg, px, py, pw, ph, pr);
-            nvgFillColor(vg, nvgRGBA(15, 32, 46, 210));
-            nvgFill(vg);
-
-            nvgBeginPath(vg);
-            nvgRoundedRect(vg, px + 0.5f, py + 0.5f, pw - 1.0f, ph - 1.0f, pr);
-            nvgStrokeColor(vg, nvgRGBA(36, 210, 198, 175));
-            nvgStrokeWidth(vg, 1.1f);
-            nvgStroke(vg);
-
-            nvgBeginPath(vg);
-            nvgCircle(vg, px + pw * 0.34f, py + ph * 0.5f, 4.8f * s);
-            nvgFillColor(vg, nvgRGB(36, 224, 208));
-            nvgFill(vg);
-
-            nvgBeginPath(vg);
-            nvgCircle(vg, px + pw * 0.66f, py + ph * 0.5f, 4.8f * s);
-            nvgFillColor(vg, nvgRGB(242, 248, 255));
-            nvgFill(vg);
         }
 
-        // 2. Top-right: Coral-gold "EVENT" pill
-        if (m_settings.event_tags) {
-            const float ph = 34.0f * s;
-            const float pw = 80.0f * s;
-            const float px = tx + size - pad - pw;
-            const float py = ty + pad;
-            const float pr = ph * 0.5f;
-
+        const float radius = 18.0f * s;
+        const float inset = 12.0f * s + radius;
+        auto drawLetter = [&](float cx, float cy, const char* text, NVGcolor color) {
             nvgBeginPath(vg);
-            nvgRoundedRect(vg, px, py + 2.0f * s, pw, ph, pr);
-            nvgFillColor(vg, nvgRGBA(0, 0, 0, 110));
+            nvgCircle(vg, cx, cy + 2.0f * s, radius);
+            nvgFillColor(vg, nvgRGBA(0, 0, 0, 115));
             nvgFill(vg);
-
-            NVGpaint ep = nvgLinearGradient(vg, px, py, px, py + ph,
-                                            nvgRGB(242, 100, 48), nvgRGB(232, 146, 36));
             nvgBeginPath(vg);
-            nvgRoundedRect(vg, px, py, pw, ph, pr);
-            nvgFillPaint(vg, ep);
+            nvgCircle(vg, cx, cy, radius);
+            nvgFillColor(vg, color);
             nvgFill(vg);
-
-            nvgBeginPath(vg);
-            nvgRoundedRect(vg, px + 0.5f, py + 0.5f, pw - 1.0f, ph - 1.0f, pr);
-            nvgStrokeColor(vg, nvgRGBA(255, 240, 200, 170));
-            nvgStrokeWidth(vg, 1.0f);
+            nvgStrokeWidth(vg, s);
+            nvgStrokeColor(vg, nvgRGBA(255, 255, 255, 110));
             nvgStroke(vg);
-
             nvgFontFaceId(vg, fontId);
-            nvgFontSize(vg, ph * 0.56f);
+            nvgFontSize(vg, 23.0f * s);
             nvgTextAlign(vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
             nvgFillColor(vg, nvgRGB(255, 255, 255));
-            nvgText(vg, px + pw * 0.5f, py + ph * 0.52f, "EVENT", nullptr);
-        }
+            nvgText(vg, cx, cy, text, nullptr);
+        };
+        if (m_settings.supported_marks)
+            drawLetter(tx + inset, ty + size - inset, "L", nvgRGB(8, 115, 61));
+        if (m_settings.event_tags)
+            drawLetter(tx + size - inset, ty + inset, "E", nvgRGB(118, 56, 206));
 
         // 3. Bottom-right: Amber upward-arrow update badge
         if (m_settings.update_badges) {
-            const float cr = 18.0f * s;
-            const float cx = tx + size - pad - cr;
-            const float cy = ty + size - pad - cr;
+            const float cr = radius;
+            const float cx = tx + size - inset;
+            const float cy = ty + size - inset;
 
             nvgBeginPath(vg);
             nvgCircle(vg, cx, cy + 2.0f * s, cr);
@@ -827,6 +799,8 @@ struct PatcherState {
     openpak_home_info home_info{};
     bool pending_reboot = false;
     bool net_refresh_done = false;
+    openpak_clock_status clock_status{};
+    bool clock_syncing = false;
 
     std::string ip = OPENPAK_SERVER;
     std::string net_note;
@@ -951,18 +925,63 @@ struct PatcherState {
     void startBackgroundRefresh() {
         spawnWorker([this]() {
             char note[256]{};
+            openpak_clock_status clk{};
             {
                 std::lock_guard<std::mutex> nlk(networkMutex());
+                openpak_clock_check(&clk);
                 openpak_network_refresh(note, sizeof(note));
             }
             std::string fresh_ip = loadConfiguredIp();
             {
                 std::lock_guard<std::mutex> lk(mu);
+                clock_status = clk;
                 net_note = note;
                 ip = fresh_ip;
                 net_refresh_done = true;
             }
             notify();
+        });
+    }
+
+    void syncClockAsync(std::function<void(bool ok, const std::string& err)> done_cb = nullptr) {
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            if (clock_syncing) return;
+            clock_syncing = true;
+        }
+        notify();
+        spawnWorker([this, done_cb = std::move(done_cb)]() {
+            openpak_clock_status clk{};
+            char err[256]{};
+            char note[256]{};
+            bool ok = false;
+            {
+                std::lock_guard<std::mutex> nlk(networkMutex());
+                ok = openpak_clock_sync(&clk, err, sizeof(err));
+                if (ok) {
+                    openpak_network_refresh(note, sizeof(note));
+                }
+            }
+            std::string fresh_ip = ok ? loadConfiguredIp() : std::string();
+            {
+                std::lock_guard<std::mutex> lk(mu);
+                if (ok || clk.state != OPENPAK_CLOCK_UNKNOWN) {
+                    clock_status = clk;
+                }
+                if (ok) {
+                    net_note = note;
+                    ip = fresh_ip;
+                    net_refresh_done = true;
+                }
+                clock_syncing = false;
+            }
+            notify();
+            if (done_cb) {
+                std::string err_s(err);
+                brls::sync([done_cb, ok, err_s]() {
+                    done_cb(ok, err_s);
+                });
+            }
         });
     }
 };
@@ -1006,6 +1025,17 @@ public:
             return true;
         });
         bar->addView(m_repairBtn);
+
+        m_syncClockBtn = new brls::Button();
+        m_syncClockBtn->setStyle(&brls::BUTTONSTYLE_DEFAULT);
+        m_syncClockBtn->setText(openpak_tr(STR_HINT_SYNC_CLOCK));
+        m_syncClockBtn->setMarginRight(12);
+        m_syncClockBtn->setVisibility(brls::Visibility::GONE);
+        m_syncClockBtn->registerClickAction([this](brls::View*) {
+            syncClockFromDiagnostics();
+            return true;
+        });
+        bar->addView(m_syncClockBtn);
 
         m_saveBtn = new brls::Button();
         m_saveBtn->setStyle(&brls::BUTTONSTYLE_BORDERED);
@@ -1137,6 +1167,7 @@ private:
 
     brls::Button* m_retestBtn = nullptr;
     brls::Button* m_repairBtn = nullptr;
+    brls::Button* m_syncClockBtn = nullptr;
     brls::Button* m_saveBtn = nullptr;
     brls::Box* m_recommendBox = nullptr;
     brls::DetailCell* m_rows[DIAG_ROWS]{};
@@ -1160,7 +1191,22 @@ private:
         }
 
         auto alive = m_alive;
-        m_state->spawnWorker([this, alive, enabled, pending, ip]() {
+        // Only the UI callback may touch this view. The network check can
+        // finish after the user has left Diagnostics.
+        auto complete = [this, alive](const diagnostics& res) {
+            if (!alive->load()) return;
+            if (res.clock_detail.state != OPENPAK_CLOCK_UNKNOWN) {
+                {
+                    std::lock_guard<std::mutex> lk(m_state->mu);
+                    m_state->clock_status = res.clock_detail;
+                }
+                m_state->notify();
+            }
+            m_result = res;
+            m_hasResult = true;
+            renderDiagnostics();
+        };
+        m_state->spawnWorker([complete, enabled, pending, ip]() {
             diagnostics res{};
             res.enabled = enabled;
             res.hosts_ok = enabled && openpak_hosts_match(ip.c_str());
@@ -1169,17 +1215,20 @@ private:
                 std::lock_guard<std::mutex> nlk(networkMutex());
                 diag_run(&res);
             }
-            brls::sync([this, alive, res]() {
-                if (!alive->load()) return;
-                m_result = res;
-                m_hasResult = true;
-                renderDiagnostics();
-            });
+            brls::sync([complete, res]() { complete(res); });
         });
     }
 
     void renderDiagnostics() {
         for (int i = 0; i < DIAG_ROWS; ++i) {
+            if (i == 2 && m_result.clock == CLOCK_OUT_OF_SYNC) {
+                char skew[64]{};
+                openpak_clock_format_skew(&m_result.clock_detail, skew, sizeof(skew));
+                if (skew[0]) {
+                    m_rows[i]->setDetailText(std::string(diag_value_ui(&m_result, i)) + " (" + skew + ")");
+                    continue;
+                }
+            }
             m_rows[i]->setDetailText(diag_value_ui(&m_result, i));
         }
         m_adviceLbl->setText(diag_advice_ui(&m_result));
@@ -1201,6 +1250,10 @@ private:
         }
         m_repairBtn->setVisibility((enabled && assets && fw_ok && !pending)
             ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+        m_syncClockBtn->setVisibility((m_result.online || m_result.clock == CLOCK_OUT_OF_SYNC)
+            ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+        m_syncClockBtn->setStyle(m_result.clock == CLOCK_OUT_OF_SYNC
+            ? &brls::BUTTONSTYLE_PRIMARY : &brls::BUTTONSTYLE_DEFAULT);
 
         safeClearBox(m_recommendBox, m_retestBtn);
         const GuideEntry* rec = recommendGuideForDiagnostics(&m_result, fw_ok, pkg_old, ksp_n, loader_n);
@@ -1226,6 +1279,20 @@ private:
             btn->registerClickAction([rec](brls::View*) { openGuideModal(*rec); return true; });
             m_recommendBox->addView(btn);
         }
+    }
+
+    void syncClockFromDiagnostics() {
+        brls::Application::notify(openpak_tr(STR_CLOCK_SYNCING));
+        auto alive = m_alive;
+        m_state->syncClockAsync([this, alive](bool ok, const std::string& err) {
+            if (!alive->load()) return;
+            if (ok) {
+                brls::Application::notify(openpak_tr(STR_CLOCK_SYNCED));
+                runDiagnosticsAsync();
+            } else {
+                brls::Application::notify(err.empty() ? openpak_tr(STR_CLOCK_SYNC_FAILED) : err);
+            }
+        });
     }
 
     void confirmRepairDialog() {
@@ -1365,19 +1432,19 @@ public:
             m_settings.badges, [this](bool v) { m_settings.badges = v; saveAndApply(false); });
 
         m_cellFriends = addToggle(content, "Highlight games friends are playing",
-            "Highlights the badge in blue when your OpenPak friends are playing that game.",
+            "Replaces the green dot with a cyan person icon when a friend is playing that game.",
             m_settings.friends, [this](bool v) { m_settings.friends = v; saveAndApply(false); });
 
         m_cellEvents = addToggle(content, "Live event tags",
-            "Shows an EVENT tag in the top-right corner when a weekend event or tournament is active.",
+            "Shows a purple E in the top-right corner when a weekend event or tournament is active.",
             m_settings.event_tags, [this](bool v) { m_settings.event_tags = v; saveAndApply(false); });
 
-        m_cellUpdates = addToggle(content, "App update badges",
-            "Shows a small amber arrow in the bottom-right corner when a newer OpenPak app version is out.",
+        m_cellUpdates = addToggle(content, "Game and app update badges",
+            "Shows an amber arrow in the bottom-right corner when a game or app update is available.",
             m_settings.update_badges, [this](bool v) { m_settings.update_badges = v; saveAndApply(false); });
 
-        m_cellSupported = addToggle(content, "OpenPak supported corner mark",
-            "Shows a subtle OpenPak mark on supported games even when nobody is online right now.",
+        m_cellSupported = addToggle(content, "Game support status",
+            "Shows a green L for Live, teal B for Beta or amber A for Alpha in the bottom-left corner.",
             m_settings.supported_marks, [this](bool v) { m_settings.supported_marks = v; saveAndApply(false); });
 
         m_cellToasts = addToggle(content, "Live event pop-up alerts",
@@ -1786,8 +1853,9 @@ private:
 
     void refreshStatusAndAlerts() {
         bool enabled = false, fw_ok = false, assets = false, hoc_rec = true;
-        bool has_rep = false, net_done = false;
+        bool has_rep = false, net_done = false, clock_syncing = false, stock_ok = false;
         int pkg_old = 0;
+        openpak_clock_status clk{};
         std::string fw, ip, rep_msg;
         {
             std::lock_guard<std::mutex> lk(m_state->mu);
@@ -1796,11 +1864,14 @@ private:
             assets = m_state->assets_ready;
             hoc_rec = m_state->hoc_recovered;
             pkg_old = m_state->pkg_outdated;
+            stock_ok = m_state->stock_state == OPENPAK_STOCK_OK;
             fw = m_state->firmware;
             ip = m_state->ip;
             has_rep = m_state->has_saved_report;
             rep_msg = m_state->saved_report_msg;
             net_done = m_state->net_refresh_done;
+            clk = m_state->clock_status;
+            clock_syncing = m_state->clock_syncing;
         }
 
         safeClearBox(m_alertBox, m_stepBody);
@@ -1833,10 +1904,42 @@ private:
             char buf[256];
             std::snprintf(buf, sizeof(buf), openpak_tr(STR_UNSUPPORTED_FW_LAUNCH), fw.c_str());
             addAlert(buf, findGuideBySlug("02-update-firmware-atmosphere"));
-        } else if (enabled && pkg_old > 0) {
-            addAlert(openpak_tr(STR_BOOT_PKG_OUTDATED), findGuideBySlug("03-fix-unknown-package3"));
+        } else if (enabled && pkg_old > 0 && stock_ok) {
+            // A known older OpenPak package is upgraded by Apply setup.
+            // Keep the repair guide on the separate stock Atmosphère check.
+            addAlert(openpak_tr(STR_BOOT_PKG_OUTDATED), nullptr);
         } else if (enabled && net_done && redirectsChanged(ip)) {
             addAlert(openpak_tr(STR_REDIRECTS_CHANGED), nullptr);
+        }
+
+        if (clk.state == OPENPAK_CLOCK_OUT_OF_SYNC) {
+            char skew[64]{}, buf[320]{};
+            openpak_clock_format_skew(&clk, skew, sizeof(skew));
+            std::snprintf(buf, sizeof(buf), openpak_tr(STR_CLOCK_ALERT), skew[0] ? skew : "out of sync");
+            auto* lbl = new brls::Label();
+            lbl->setText(buf);
+            lbl->setFontSize(16);
+            lbl->setMarginBottom(6);
+            m_alertBox->addView(lbl);
+
+            auto* syncBtn = new brls::Button();
+            syncBtn->setStyle(&brls::BUTTONSTYLE_PRIMARY);
+            syncBtn->setText(openpak_tr(clock_syncing ? STR_CLOCK_SYNCING : STR_HINT_SYNC_CLOCK));
+            syncBtn->setMarginBottom(14);
+            syncBtn->registerClickAction([this](brls::View*) {
+                brls::Application::notify(openpak_tr(STR_CLOCK_SYNCING));
+                auto alive = m_alive;
+                m_state->syncClockAsync([alive](bool ok, const std::string& err) {
+                    if (!alive->load()) return;
+                    if (ok) {
+                        brls::Application::notify(openpak_tr(STR_CLOCK_SYNCED));
+                    } else {
+                        brls::Application::notify(err.empty() ? openpak_tr(STR_CLOCK_SYNC_FAILED) : err);
+                    }
+                });
+                return true;
+            });
+            m_alertBox->addView(syncBtn);
         }
 
         if (has_rep) {
@@ -2491,8 +2594,8 @@ private:
                 "Full Live HOME",
                 "Recommended",
                 { "ABOUT: FULL LIVE HOME",
-                  "Shows live player counts (blue when friends are playing), EVENT tags, update arrows, and live event alerts.",
-                  "Never modifies your games or saves, and leaves games with nobody online completely untouched.",
+                  "Shows player counts, friend icons, game support status, event badges, update arrows and event alerts.",
+                  "Game titles and saves stay unchanged.",
                   "Customizable",
                   "Fine-tune any toggle or pick a HOME bar icon theme anytime in OpenPak HOME Settings (press X)." },
                 presetFull,
@@ -2509,7 +2612,7 @@ private:
                 "Quiet Badges Only",
                 "Icons only",
                 { "ABOUT: QUIET BADGES ONLY",
-                  "Shows live player counts, friend highlights, EVENT tags, and update arrows on game tiles.",
+                  "Shows player counts, friend icons, game support status, event badges and update arrows on game tiles.",
                   "Live events appear on tiles without pop-up alerts.",
                   "Customizable",
                   "You can turn individual badges on or off live anytime in HOME Settings without rebooting." },
@@ -2543,21 +2646,19 @@ private:
         } else if (m_step == STEP_REVIEW) {
             m_stepHeader->setText(m_wantOpenPak ? "Review your setup" : "Restore Nintendo");
             auto* reviewBox = new brls::Box(brls::Axis::COLUMN);
-            reviewBox->setFocusable(true);
-            reviewBox->setHideHighlight(true);
 
             if (m_wantOpenPak) {
-                m_summary->setText("Check your choices below, then press A to finish setup.");
+                m_summary->setText("Check your choices below, then select Apply setup.");
                 std::string modeStr = m_wantHoc
                     ? (m_hocImportTuning ? "OpenPak + Horizon-OC (existing tuning)" : "OpenPak + Horizon-OC (defaults)")
                     : "Standard";
-                reviewBox->addView(makeStaticInfoRow("Speed mode", modeStr));
-                reviewBox->addView(makeStaticInfoRow("Where to use OpenPak", mmcTargetName(m_mmcTarget)));
-                reviewBox->addView(makeStaticInfoRow("Starting from Hekate", bootModeName(m_bootMode)));
-                reviewBox->addView(makeStaticInfoRow(
+                reviewBox->addView(makeInfoRow("Speed mode", modeStr));
+                reviewBox->addView(makeInfoRow("Where to use OpenPak", mmcTargetName(m_mmcTarget)));
+                reviewBox->addView(makeInfoRow("Starting from Hekate", bootModeName(m_bootMode)));
+                reviewBox->addView(makeInfoRow(
                     "Album button",
                     m_optAlbum ? "Open Album normally (hold R for Homebrew)" : "Keep current behavior"));
-                reviewBox->addView(makeStaticInfoRow(
+                reviewBox->addView(makeInfoRow(
                     "New game updates",
                     m_optFetchd ? "Update automatically" : "Manual updates only"));
                 std::string homeSummary = "Off (requires automatic updates)";
@@ -2567,11 +2668,11 @@ private:
                     else if (m_optBadges) homeSummary = "Custom (HOME Settings)";
                     else homeSummary = "Keep Everything Stock";
                 }
-                reviewBox->addView(makeStaticInfoRow("HOME live features", homeSummary));
-                reviewBox->addView(makeStaticInfoRow("HOME bar icons", homeThemeName(m_homeSettings.home_theme)));
+                reviewBox->addView(makeInfoRow("HOME live features", homeSummary));
+                reviewBox->addView(makeInfoRow("HOME bar icons", homeThemeName(m_homeSettings.home_theme)));
                 bool has_keys = fileExists("/switch/prod.keys") || fileExists("/prod.keys") ||
                                 fileExists("/config/openpak/ksp-retail-modulus.bin");
-                reviewBox->addView(makeStaticInfoRow(
+                reviewBox->addView(makeInfoRow(
                     "Cloud saves",
                     has_keys ? "Ready" : "Optional · prod.keys not found"));
             } else {
@@ -2585,7 +2686,11 @@ private:
                 }));
             }
 
-            reviewBox->registerAction(m_wantOpenPak ? "Apply setup" : "Remove OpenPak", brls::BUTTON_A,
+            auto* applyButton = new brls::Button();
+            applyButton->setText(m_wantOpenPak ? "Apply setup" : "Remove OpenPak");
+            applyButton->setStyle(&brls::BUTTONSTYLE_PRIMARY);
+            applyButton->setMarginBottom(12);
+            applyButton->registerClickAction(
                 [this, fw_ok, assets, fw](brls::View*) {
                     if (m_wantOpenPak && !assets) {
                         brls::Application::notify(openpak_tr(STR_ASSETS_MISSING_ENABLE));
@@ -2602,8 +2707,9 @@ private:
                     return true;
                 });
 
+            m_stepBody->addView(applyButton);
             m_stepBody->addView(reviewBox);
-            firstFocus = reviewBox;
+            firstFocus = applyButton;
         }
 
         if (m_selectedOption) firstFocus = m_selectedOption;

@@ -111,7 +111,7 @@ typedef struct {
     bool friends;         // Blue highlight + friend count when friends are playing
     bool event_tags;      // Top-right EVENT tag during live events
     bool update_badges;   // Bottom-right amber arrow when an app update is ready
-    bool supported_marks; // Subtle OpenPak twin-dot mark on supported games (0 online)
+    bool supported_marks; // Show Live, Beta or Alpha even without active players
     bool toasts;          // Top-left HOME notification when a new live event starts
     int  home_theme;      // openpak_home_theme (0..3)
 } openpak_home_settings;

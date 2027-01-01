@@ -61,8 +61,8 @@ ams_mitm-1.12.3.kip
     with title_id == 0 carrying global feature flags and optional CONFIG_ONLY flag for zero-reboot
     live toggles) in RAM with zero SD polling, registers a qlaunch-only (0100000000001000) ns:am2
     mitm intercepting IReadOnlyApplicationControlDataInterface (cmd 7989 -> cmds 0, 6, 19, 20) to
-    composite anti-aliased corner badges (top-left online player pill in emerald or cyan when
-    friends are playing, opt-in OpenPak supported mark when 0 online, top-right EVENT tag, and
+    composite anti-aliased corner badges (top-left online player pill with a green dot or a cyan silhouette when
+    friends are playing, bottom-left L/B/A status badge, top-right purple E, and
     bottom-right amber update arrow when installed NACP display_version < min_ver) without changing game
     titles, and intercepts IApplicationManagerInterface (cmd 7996
     -> cmds 1704 and 1706 on HOS 19+) to increment the per-title ApplicationView icon tag byte at
@@ -89,7 +89,7 @@ loader-1.12.3.kip and fusee-1.12.3.bin (OpenPak store trust)
   is pinned so a rebuild should give the same fusee.bin and KIPs differing only in their 20-byte
   GNU build IDs (which hash the absolute build path in the debug information); a second build has
   not been compared yet.
-  sha256 ams_mitm-1.12.3.kip f5f7c51dce9be4a5e5367e36a95c8d89542893bb1e52cc00e0c47d50bd9a44e5
+  sha256 ams_mitm-1.12.3.kip d7624dc9d743cfdb5b20412f2a90adf227342dd02292e6e640d5324a14694c70
   sha256 loader-1.12.3.kip   8cc414a12eed7648be5986839577e6d0505ab3d6dbae90f3b2854b9738db8f46
   sha256 fusee-1.12.3.bin    35394457e43de851620645bb6982527c12cc4ff349169c5a628264e97b59bdd8
   fusee.bin is used with the MTC overlays already in the official package3 (unchanged since

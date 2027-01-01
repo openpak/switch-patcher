@@ -38,10 +38,19 @@ parser.add_argument('--old-store-package3',type=Path,
 parser.add_argument('--previous-store-package3',type=Path,
                     default=local(scratch/'ams-1.12.3/old-package3-openpak'),
                     help='verify upgrade from the 120-rule 1.12.2 store package')
+parser.add_argument('--friend-package3',type=Path,help='Previous HOME friend silhouette package')
+parser.add_argument('--letter-package3',type=Path,help='Previous HOME letter badge package')
+parser.add_argument('--twin-dot-package3',type=Path,help='Previous two-dot HOME package')
 parser.add_argument('--home-preview-package3',type=Path,
                     help='verify upgrade from the HOME title preview build')
 parser.add_argument('--hoc-loader', type=Path, help='exercise a combined external Loader and its removal')
 a=parser.parse_args()
+if a.friend_package3:
+    OLD_STORE['76c65f1333ac5b7807c1b6e32ebd58ca4db79b0b1a9cca8381ff8372f6b766b3']=(1,a.friend_package3)
+if a.letter_package3:
+    OLD_STORE['26a9217d99ce9595dcc3675d870200e14d7800e5393d7831b1b8b261069ea0c5']=(1,a.letter_package3)
+if a.twin_dot_package3:
+    OLD_STORE['65e100d680d2d555a5495401542c8a98b03f9be08961d1efd41db0c38e23aa70']=(1,a.twin_dot_package3)
 if a.home_preview_package3:
     OLD_STORE['95c9fdb3c6c00662a0d69336e857bbf916f57021784f7113d9597d68235ba319']=(1,a.home_preview_package3)
 if a.previous_store_package3:
@@ -50,8 +59,8 @@ if a.old_store_package3:
     OLD_STORE['206daf3ce38328c616163f9ffe7f3c351bcba65232432a1b84eb5265a1bcde9e']=(1,a.old_store_package3)
 # What the builder makes from the official 1.12.3 package (sha a5b37d0a…): ams_mitm alone, and
 # ams_mitm (with bsd_mitm) + Loader + fusee.
-PREVIOUS_SHA='604fa339d967056bdfb9340780e7820ce37ca93931074cf0512fdf4a6e4d447c'
-STORE_SHA='65e100d680d2d555a5495401542c8a98b03f9be08961d1efd41db0c38e23aa70'
+PREVIOUS_SHA='af4c3e373cbdfec3ab2ff37106160a15614f8f571cfc92b6b64668429717af30'
+STORE_SHA='5427a1350a12fe23ecf977c8e549295d84f3e44270fedd2e62f6fc782ec8d198'
 assert (repo/'romfs/mark.rgba').stat().st_size == 56*56*4, 'run tools/render-icon.sh'
 assert (repo/'romfs/qlaunch_brand.bin').stat().st_size == 49952, 'run tools/render-qlaunch-brand.py'
 with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
@@ -1141,13 +1150,13 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
         api.openpak_home_settings_apply_live.restype=c.c_bool
         api.openpak_home_settings_apply_live.argtypes=[c.POINTER(HomeSettings),c.POINTER(c.c_bool)]
         hs=HomeSettings(); api.openpak_home_settings_load(c.byref(hs))
-        assert hs.badges and hs.friends and hs.event_tags and hs.update_badges and not hs.supported_marks and hs.toasts and hs.home_theme==0
-        hs.badges=False; hs.supported_marks=True; hs.home_theme=2 # Vibrant Neon
+        assert hs.badges and hs.friends and hs.event_tags and hs.update_badges and hs.supported_marks and hs.toasts and hs.home_theme==0
+        hs.badges=False; hs.supported_marks=False; hs.home_theme=2 # Vibrant Neon
         tc=c.c_bool(False)
         assert api.openpak_home_settings_apply_live(c.byref(hs),c.byref(tc)) and tc.value
         assert "title_banner" not in (root/"atmosphere/config/openpak/home_settings.ini").read_text()
         hs2=HomeSettings(); api.openpak_home_settings_load(c.byref(hs2))
-        assert not hs2.badges and hs2.supported_marks and hs2.home_theme==2
+        assert not hs2.badges and not hs2.supported_marks and hs2.home_theme==2
         brand_file=root/'atmosphere/config/openpak/qlaunch_brand.bin'
         raw_brand=brand_file.read_bytes()
         assert len(raw_brand)==49952 and raw_brand[:4]==b'OPQB'

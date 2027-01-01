@@ -13,6 +13,7 @@ int main(int argc, char **argv) {
                      .profile = true,
                      .auth = true,
                      .cert = CERT_ACTIVE,
+                     .clock = CLOCK_OK,
                      .dns = DNS_DISTINCT};
     if (argc == 2 && !strcmp(argv[1], "--live")) {
         uint32_t live[] = {inet_addr("145.241.199.19"), inet_addr("145.241.228.207")};
@@ -26,10 +27,12 @@ int main(int argc, char **argv) {
     assert(strstr(diag_advice(&d), "Missing UDP"));
     d.reboot = true;
     assert(!strcmp(diag_value(&d, 1), "Skipped"));
-    assert(!strcmp(diag_value(&d, 5), "Skipped"));
-    assert(!strcmp(diag_value(&d, 8), "Required"));
+    assert(!strcmp(diag_value(&d, 2), "Skipped"));
+    assert(!strcmp(diag_value(&d, 6), "Skipped"));
+    assert(!strcmp(diag_value(&d, 9), "Required"));
     d.reboot = false;
-    assert(!strcmp(diag_value(&d, 8), "No changes this session"));
+    assert(!strcmp(diag_value(&d, 2), "In sync"));
+    assert(!strcmp(diag_value(&d, 9), "No changes this session"));
 
     size_t ca_len = 0;
     assert(read_ca_der("romfs/does-not-exist.der", &ca_len) == NULL && ca_len == 0);
@@ -55,7 +58,32 @@ int main(int argc, char **argv) {
     diagnostics cert_diag = {.enabled = true, .hosts_ok = true, .cert = CERT_INACTIVE};
     assert(!strcmp(diag_value(&cert_diag, 1), "Not active"));
     assert(!strcmp(diag_value(&cert_diag, 2), "Network unavailable"));
+    assert(!strcmp(diag_value(&cert_diag, 3), "Network unavailable"));
     assert(strstr(diag_advice(&cert_diag), "package3-openpak") != NULL);
+
+    // Out-of-sync clock takes priority over offline / profile / auth failures
+    diagnostics clk_diag = {.enabled = true, .hosts_ok = true, .cert = CERT_ACTIVE, .clock = CLOCK_OUT_OF_SYNC};
+    assert(!strcmp(diag_value(&clk_diag, 2), "Out of sync"));
+    assert(strstr(diag_advice(&clk_diag), "clock is out of sync") != NULL);
+    clk_diag.online = true;
+    clk_diag.profile = false;
+    clk_diag.auth = false;
+    clk_diag.dns = DNS_DISTINCT;
+    assert(strstr(diag_advice(&clk_diag), "clock is out of sync") != NULL);
+    char clk_report[768];
+    diag_report(&clk_diag, clk_report, sizeof(clk_report));
+    assert(strstr(clk_report, "System clock: Out of sync\n") != NULL);
+    clk_diag.clock = CLOCK_CHECK_FAILED;
+    assert(!strcmp(diag_value(&clk_diag, 2), "Check failed"));
+
+    openpak_clock_status cs = {.state = OPENPAK_CLOCK_OUT_OF_SYNC};
+    assert(classify_clock_result(&cs) == CLOCK_OUT_OF_SYNC);
+    cs.state = OPENPAK_CLOCK_OK;
+    assert(classify_clock_result(&cs) == CLOCK_OK);
+    cs.state = OPENPAK_CLOCK_OFFLINE;
+    assert(classify_clock_result(&cs) == CLOCK_SKIPPED);
+    cs.state = OPENPAK_CLOCK_CHECK_FAILED;
+    assert(classify_clock_result(&cs) == CLOCK_CHECK_FAILED);
 
     cert_diag.online = true;
     cert_diag.profile = true;
@@ -82,8 +110,8 @@ int main(int argc, char **argv) {
     assert(!strcmp(diag_value(&cert_diag, 1), "Skipped"));
 
     diagnostics asym = {.enabled = true, .hosts_ok = true, .online = true, .replies = 1u | (2u << 2)};
-    assert(!strcmp(diag_value(&asym, 5), "10025 only"));
-    assert(!strcmp(diag_value(&asym, 6), "10125 only"));
+    assert(!strcmp(diag_value(&asym, 6), "10025 only"));
+    assert(!strcmp(diag_value(&asym, 7), "10125 only"));
     uint32_t servers[] = {inet_addr("127.0.0.1"), inet_addr("127.0.0.2")};
     int fd[4];
     for (int i = 0; i < 4; i++) {
@@ -118,17 +146,21 @@ int main(int argc, char **argv) {
     char report[768];
     diag_report(&d, report, sizeof(report));
     assert(!strstr(report, "192.0.2") && !strstr(report, "4321") && strstr(report, "Varies") &&
-           strstr(report, "OpenPak certificate: Active\n"));
+           strstr(report, "OpenPak certificate: Active\n") &&
+           strstr(report, "System clock: In sync\n"));
     d.changed = false;
     assert(strstr(diag_advice(&d), "passed"));
 
     openpak_i18n_set(OPENPAK_LANG_DE);
     assert(strcmp(diag_label_ui(0), "OpenPak Hosts-Dateien") == 0);
+    assert(strcmp(diag_label_ui(2), "Systemuhr") == 0);
     assert(strcmp(diag_value_ui(&d, 1), "Aktiv") == 0);
+    assert(strcmp(diag_value_ui(&d, 2), "Synchron") == 0);
     assert(strstr(diag_advice_ui(&d), "Prüfung bestanden") != NULL);
     diag_report(&d, report, sizeof(report));
     assert(strstr(report, "OpenPak hosts files: Match\n") != NULL);
     assert(strstr(report, "OpenPak certificate: Active\n") != NULL);
+    assert(strstr(report, "System clock: In sync\n") != NULL);
     openpak_i18n_set(OPENPAK_LANG_EN);
 
     puts("diagnostics tests passed");

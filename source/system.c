@@ -985,6 +985,12 @@ int openpak_package_outdated(void) {
     static const struct { const char *sha256; int age; } known[] = {
         {"95c9fdb3c6c00662a0d69336e857bbf916f57021784f7113d9597d68235ba319", 1}, // 1.12.3 HOME title preview
         {"8443f37a2adca9138e146823a6bbb43284ebd6a360d954e046ebd4cc8210a0bd", 1}, // 1.12.3 HOME title preview, module only
+        {"65e100d680d2d555a5495401542c8a98b03f9be08961d1efd41db0c38e23aa70", 1}, // 1.12.3 HOME twin-dot build
+        {"604fa339d967056bdfb9340780e7820ce37ca93931074cf0512fdf4a6e4d447c", 1}, // 1.12.3 HOME twin-dot build, module only
+        {"26a9217d99ce9595dcc3675d870200e14d7800e5393d7831b1b8b261069ea0c5", 1}, // 1.12.3 HOME letter badges
+        {"836b8ea54506845326352cb9dd64078bc0641857bc45c697226887777a910fdc", 1}, // 1.12.3 HOME letter badges, module only
+        {"76c65f1333ac5b7807c1b6e32ebd58ca4db79b0b1a9cca8381ff8372f6b766b3", 1}, // 1.12.3 HOME friend silhouette
+        {"d7bcd2dd9f6d34aff7703bfcac12d1fe1fd3fb78346c24bc9cb3c8f6d7ebec55", 1}, // 1.12.3 HOME friend silhouette, module only
         {"f9e5455323614579f753512044661443ba1de6645f6f667676f80b7febf3edda", 1}, // 1.12.3 store (v0.6.2, pre-event-wake)
         {"230cc85078b681b094616983646f9d8a2041b0c7f25680baa01049c0adb8266f", 1}, // 1.12.3 ams_mitm only (v0.6.2, pre-event-wake)
         {"66a6a4cd0dbaf3bd387f2c35fa925eff224c3f44670a8f9b2068b76249f02bb1", 1}, // 1.12.3 store (v0.6.1, pre-wildcard-fix)
@@ -2252,7 +2258,7 @@ done:
 }
 
 static uint32_t home_settings_feature_mask(const openpak_home_settings *st) {
-    if (!st) return 0x2Du;
+    if (!st) return 0x3Du;
     uint32_t m = 0;
     if (st->badges)          m |= (1u << 0);
     if (st->event_tags)      m |= (1u << 2);
@@ -2309,7 +2315,7 @@ void openpak_home_settings_defaults(openpak_home_settings *out) {
     out->friends         = true;
     out->event_tags      = true;
     out->update_badges   = true;
-    out->supported_marks = false;
+    out->supported_marks = true;
     out->toasts          = true;
     out->home_theme      = OPENPAK_HOME_THEME_CLASSIC;
 }
@@ -2436,6 +2442,7 @@ bool openpak_online_badges_set(bool enabled) {
             st.friends = true;
             st.event_tags = true;
             st.update_badges = true;
+            st.supported_marks = true;
             st.toasts = true;
         }
         return openpak_home_settings_apply_live(&st, NULL);
@@ -2482,7 +2489,7 @@ SdCheck inspect_package(void) {
     if(!exists(OPENPAK_PACKAGE))return c;
     size_t n=0;
     uint8_t *p=read_file(OPENPAK_PACKAGE,&n,false);
-    bool current=p && fingerprint(p,n,"65e100d680d2d555a5495401542c8a98b03f9be08961d1efd41db0c38e23aa70");
+    bool current=p && fingerprint(p,n,"5427a1350a12fe23ecf977c8e549295d84f3e44270fedd2e62f6fc782ec8d198");
     free(p);
     if(current) {
         c.level=CHECK_OK;c.detail="Matches the current OpenPak boot package.";c.advice="No change needed.";

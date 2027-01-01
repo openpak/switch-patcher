@@ -29,6 +29,7 @@ list(APPEND APP_PLATFORM_LIB ${CMAKE_THREAD_LIBS_INIT})
 set(PATCHER_CORE_C
     source/ca.c
     source/ceiling.c
+    source/clockcheck.c
     source/crash.c
     source/diagnostics.c
     source/ed25519.c

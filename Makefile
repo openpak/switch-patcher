@@ -38,7 +38,8 @@ nsp:
 # The test binaries go to $TMPDIR when it is set (CI and the workspace point it off the /tmp RAM disk).
 TESTBIN ?= $(or $(TMPDIR),/tmp)
 test:
-	@cc -DOPENPAK_HOST_TEST -Wall -Wextra -Werror -o $(TESTBIN)/openpak_diag_test source/diagnostics_test.c source/i18n.c && $(TESTBIN)/openpak_diag_test
+	@cc -DOPENPAK_HOST_TEST -Wall -Wextra -Werror -o $(TESTBIN)/openpak_clock_test source/clockcheck_test.c && $(TESTBIN)/openpak_clock_test
+	@cc -DOPENPAK_HOST_TEST -Wall -Wextra -Werror -o $(TESTBIN)/openpak_diag_test source/diagnostics_test.c source/clockcheck.c source/i18n.c && $(TESTBIN)/openpak_diag_test
 	@cc -DOPENPAK_HOST_TEST -Wall -Wextra -Werror -o $(TESTBIN)/openpak_i18n_test source/i18n.c source/i18n_test.c && $(TESTBIN)/openpak_i18n_test
 	@cc -DOPENPAK_HOST_TEST -o $(TESTBIN)/openpak_hosts_test source/hosts.c source/policy.c source/ceiling.c source/ed25519.c \
 		source/ca.c source/hosts_test.c $(shell pkg-config --cflags --libs json-c) -lcrypto && $(TESTBIN)/openpak_hosts_test
@@ -52,6 +53,7 @@ test:
 		source/hosts.c source/policy.c source/ceiling.c source/ed25519.c source/ca.c \
 		$(shell pkg-config --cflags --libs json-c) -lcrypto && $(TESTBIN)/openpak_nssettings_test
 	@python3 tools/test-patches.py
+	@python3 tools/test-home-badges.py
 	@c++ -std=c++17 -O2 -Wall -Wextra -Werror -o $(TESTBIN)/openpak_qlaunch_brand_test tools/test-qlaunch-brand.cpp && $(TESTBIN)/openpak_qlaunch_brand_test
 	@python3 tools/test-system.py
 

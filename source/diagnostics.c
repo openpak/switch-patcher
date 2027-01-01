@@ -15,13 +15,14 @@
 #endif
 
 const char *const diag_labels[DIAG_ROWS] = {"OpenPak hosts files",   "OpenPak certificate",
-                                            "NAT server DNS",        "Network profile",
-                                            "Sign-in configuration", "UDP server 1",
-                                            "UDP server 2",          "External mapping",
-                                            "Reboot"};
+                                            "System clock",          "NAT server DNS",
+                                            "Network profile",       "Sign-in configuration",
+                                            "UDP server 1",          "UDP server 2",
+                                            "External mapping",      "Reboot"};
 
 const char *diag_value(const diagnostics *d, int row) {
     static const char *const cert[] = {"Skipped", "Active", "Not active", "Probe error"};
+    static const char *const clk[] = {"Skipped", "In sync", "Out of sync", "Check failed"};
     static const char *const dns[] = {"Skipped", "Lookup failed", "Same address", "Distinct addresses",
                                       "Blocked address"};
     static const char *const ports[] = {"No reply", "10025 only", "10125 only", "10025 and 10125"};
@@ -35,18 +36,26 @@ const char *diag_value(const diagnostics *d, int row) {
         unsigned c = (unsigned)d->cert <= CERT_PROBE_ERROR ? (unsigned)d->cert : CERT_PROBE_ERROR;
         return cert[c];
     }
+    if (row == 2) {
+        if (d->clock == CLOCK_OUT_OF_SYNC)
+            return clk[CLOCK_OUT_OF_SYNC];
+        if (!d->online)
+            return "Network unavailable";
+        unsigned k = (unsigned)d->clock <= CLOCK_CHECK_FAILED ? (unsigned)d->clock : CLOCK_CHECK_FAILED;
+        return clk[k];
+    }
     if (!d->online)
         return "Network unavailable";
     switch (row) {
-    case 2:
-        return dns[d->dns];
     case 3:
-        return d->profile ? "Reached" : "Unavailable";
+        return dns[d->dns];
     case 4:
-        return d->auth ? "Reached" : "Unavailable";
+        return d->profile ? "Reached" : "Unavailable";
     case 5:
+        return d->auth ? "Reached" : "Unavailable";
     case 6:
-        return d->udp_error ? "Probe error" : ports[(d->replies >> (2 * (row - 5))) & 3];
+    case 7:
+        return d->udp_error ? "Probe error" : ports[(d->replies >> (2 * (row - 6))) & 3];
     default:
         return d->changed ? "Varies by destination" : d->replies == 15 ? "Stable in test" : "Inconclusive";
     }
@@ -63,6 +72,8 @@ const char *diag_advice(const diagnostics *d) {
         return "Boot OpenPak (package3-openpak) in hekate, or reapply OpenPak and reboot.";
     if (d->cert != CERT_ACTIVE)
         return "Could not verify the OpenPak certificate. Reapply OpenPak and reboot.";
+    if (d->clock == CLOCK_OUT_OF_SYNC)
+        return "Your console clock is out of sync. Sync the clock and retry.";
     if (!d->online)
         return "Connect to the internet and retry.";
     if (d->dns != DNS_DISTINCT)
@@ -80,7 +91,7 @@ const char *diag_advice(const diagnostics *d) {
 
 const char *diag_label_ui(int row) {
     static const openpak_str_id ids[DIAG_ROWS] = {
-        STR_DIAG_ROW_HOSTS, STR_DIAG_ROW_CERT, STR_DIAG_ROW_DNS,
+        STR_DIAG_ROW_HOSTS, STR_DIAG_ROW_CERT, STR_DIAG_ROW_CLOCK, STR_DIAG_ROW_DNS,
         STR_DIAG_ROW_PROFILE, STR_DIAG_ROW_AUTH, STR_DIAG_ROW_UDP1,
         STR_DIAG_ROW_UDP2, STR_DIAG_ROW_MAPPING, STR_DIAG_ROW_REBOOT,
     };
@@ -90,6 +101,9 @@ const char *diag_label_ui(int row) {
 const char *diag_value_ui(const diagnostics *d, int row) {
     static const openpak_str_id cert[] = {
         STR_DIAG_VAL_SKIPPED, STR_DIAG_VAL_ACTIVE, STR_DIAG_VAL_NOT_ACTIVE, STR_DIAG_VAL_PROBE_ERROR,
+    };
+    static const openpak_str_id clk[] = {
+        STR_DIAG_VAL_SKIPPED, STR_DIAG_VAL_CLOCK_OK, STR_DIAG_VAL_CLOCK_SKEW, STR_DIAG_VAL_CLOCK_ERR,
     };
     static const openpak_str_id dns[] = {
         STR_DIAG_VAL_SKIPPED, STR_DIAG_VAL_DNS_FAILED, STR_DIAG_VAL_DNS_SAME,
@@ -109,19 +123,27 @@ const char *diag_value_ui(const diagnostics *d, int row) {
         unsigned c = (unsigned)d->cert <= CERT_PROBE_ERROR ? (unsigned)d->cert : CERT_PROBE_ERROR;
         return openpak_tr(cert[c]);
     }
+    if (row == 2) {
+        if (d->clock == CLOCK_OUT_OF_SYNC)
+            return openpak_tr(clk[CLOCK_OUT_OF_SYNC]);
+        if (!d->online)
+            return openpak_tr(STR_DIAG_VAL_NET_UNAVAIL);
+        unsigned k = (unsigned)d->clock <= CLOCK_CHECK_FAILED ? (unsigned)d->clock : CLOCK_CHECK_FAILED;
+        return openpak_tr(clk[k]);
+    }
     if (!d->online)
         return openpak_tr(STR_DIAG_VAL_NET_UNAVAIL);
     switch (row) {
-    case 2:
-        return openpak_tr(dns[d->dns]);
     case 3:
-        return openpak_tr(d->profile ? STR_DIAG_VAL_REACHED : STR_DIAG_VAL_UNAVAILABLE);
+        return openpak_tr(dns[d->dns]);
     case 4:
-        return openpak_tr(d->auth ? STR_DIAG_VAL_REACHED : STR_DIAG_VAL_UNAVAILABLE);
+        return openpak_tr(d->profile ? STR_DIAG_VAL_REACHED : STR_DIAG_VAL_UNAVAILABLE);
     case 5:
+        return openpak_tr(d->auth ? STR_DIAG_VAL_REACHED : STR_DIAG_VAL_UNAVAILABLE);
     case 6:
+    case 7:
         return openpak_tr(d->udp_error ? STR_DIAG_VAL_PROBE_ERROR
-                                       : ports[(d->replies >> (2 * (row - 5))) & 3]);
+                                       : ports[(d->replies >> (2 * (row - 6))) & 3]);
     default:
         return openpak_tr(d->changed ? STR_DIAG_VAL_VARIES
                           : d->replies == 15 ? STR_DIAG_VAL_STABLE : STR_DIAG_VAL_INCONCLUSIVE);
@@ -139,6 +161,8 @@ const char *diag_advice_ui(const diagnostics *d) {
         return openpak_tr(STR_DIAG_ADV_CERT_INACTIVE);
     if (d->cert != CERT_ACTIVE)
         return openpak_tr(STR_DIAG_ADV_CERT_ERR);
+    if (d->clock == CLOCK_OUT_OF_SYNC)
+        return openpak_tr(STR_DIAG_ADV_CLOCK);
     if (!d->online)
         return openpak_tr(STR_DIAG_ADV_OFFLINE);
     if (d->dns != DNS_DISTINCT)
@@ -275,6 +299,23 @@ static uint8_t *read_ca_der(const char *path, size_t *out_size) {
     return buf;
 }
 
+static enum clock_result classify_clock_result(const openpak_clock_status *st) {
+    if (!st)
+        return CLOCK_CHECK_FAILED;
+    switch (st->state) {
+    case OPENPAK_CLOCK_OK:
+        return CLOCK_OK;
+    case OPENPAK_CLOCK_OUT_OF_SYNC:
+        return CLOCK_OUT_OF_SYNC;
+    case OPENPAK_CLOCK_OFFLINE:
+    case OPENPAK_CLOCK_UNKNOWN:
+        return CLOCK_SKIPPED;
+    case OPENPAK_CLOCK_CHECK_FAILED:
+    default:
+        return CLOCK_CHECK_FAILED;
+    }
+}
+
 #ifndef OPENPAK_HOST_TEST
 static enum cert_result probe_cert(void) {
     _Static_assert(SslCaCertificateId_DSTRootCAX3 == 1033 && SslTrustedCertStatus_EnabledTrusted == 1,
@@ -327,9 +368,12 @@ void diag_run(diagnostics *d) {
     if (!d->enabled || d->reboot)
         return;
     d->cert = probe_cert();
-    if (!openpak_connected() || R_FAILED(socketInitializeDefault()))
+    bool sock_up = openpak_connected() && R_SUCCEEDED(socketInitializeDefault());
+    d->online = sock_up;
+    openpak_clock_check_sockets_up(&d->clock_detail, sock_up);
+    d->clock = classify_clock_result(&d->clock_detail);
+    if (!sock_up)
         return;
-    d->online = true;
     if (curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK) {
         d->profile = reachable("https://openpak.org/api/v1/network/profile?platform=switch", "\"redirect\"");
         d->auth = reachable("https://openpak.org/api/v1/auth/config", "\"turnstile\"");

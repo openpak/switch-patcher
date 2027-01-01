@@ -730,10 +730,10 @@ index 0000000..6bc7ff4
 +}
 diff --git a/stratosphere/ams_mitm/source/ns_mitm/ns_online_badge_core.hpp b/stratosphere/ams_mitm/source/ns_mitm/ns_online_badge_core.hpp
 new file mode 100644
-index 0000000..5e0522e
+index 0000000..7f4fa24
 --- /dev/null
 +++ b/stratosphere/ams_mitm/source/ns_mitm/ns_online_badge_core.hpp
-@@ -0,0 +1,573 @@
+@@ -0,0 +1,489 @@
 +#pragma once
 +/*
 + * OpenPak Switch HOME screen live tile compositor.
@@ -741,8 +741,8 @@ index 0000000..5e0522e
 + * Pure freestanding C++17 (no exceptions, no RTTI, no stdio).
 + * Supports:
 + *   - Top-left online player pill (emerald normally, cyan when friends are playing)
-+ *   - Top-left subtle OpenPak twin-dot mark on supported games when 0 players online (opt-in)
-+ *   - Top-right coral-gold "EVENT" pill during active live/weekend events
++ *   - Bottom-left L/B/A catalogue status, independent of player count (opt-in)
++ *   - Top-right purple E badge during active live/weekend events
 + *   - Bottom-right amber upward-arrow update badge when outdated or eShop update ready
 + *
 + * Strictly fail-soft: any unexpected JPEG, dimension, allocation, or size
@@ -769,12 +769,21 @@ index 0000000..5e0522e
 +    inline constexpr uint32_t DefaultFeatureFlags  = FeatureBadgePill
 +                                                   | FeatureEventTag
 +                                                   | FeatureUpdateBadge
++                                                   | FeatureSupportedMark
 +                                                   | FeatureFriendsAccent;
 +
 +    /* Per-title flags in OpenPakOnlineCountEntry::flags. */
 +    inline constexpr uint8_t TileFlagEventLive    = 1u << 0;
 +    inline constexpr uint8_t TileFlagUpdateReady  = 1u << 1;
 +    inline constexpr uint8_t TileFlagSupported    = 1u << 2;
++    inline constexpr uint8_t TileLive             = 1u << 3;
++    inline constexpr uint8_t TileBeta             = 1u << 4;
++    inline constexpr uint8_t TileAlpha            = 1u << 5;
++
++    inline uint8_t CatalogueStatus(uint8_t flags) {
++        const auto status = flags & (TileLive | TileBeta | TileAlpha);
++        return (status == TileLive || status == TileBeta || status == TileAlpha) ? status : 0;
++    }
 +
 +    /* Sentinel flag on title_id == 0 entry: update global features only, keep tracked titles. */
 +    inline constexpr uint8_t SentinelConfigOnly   = 1u << 7;
@@ -830,7 +839,7 @@ index 0000000..5e0522e
 +        if (spec.players > 0 && (spec.features & FeatureBadgePill) != 0) return true;
 +        if ((spec.flags & TileFlagEventLive) != 0 && (spec.features & FeatureEventTag) != 0) return true;
 +        if (spec.has_update && (spec.features & FeatureUpdateBadge) != 0) return true;
-+        if (spec.players == 0 && (spec.flags & TileFlagSupported) != 0 && (spec.features & FeatureSupportedMark) != 0) return true;
++        if ((spec.features & FeatureSupportedMark) && CatalogueStatus(spec.flags)) return true;
 +        return false;
 +    }
 +
@@ -949,24 +958,25 @@ index 0000000..5e0522e
 +                    segA(0.11f, 0.52f, 0.51f, 0.52f);
 +                    segA(0.31f, 0.30f, 0.31f, 0.74f);
 +                    break;
++                case 'L':
++                    segA(.1f,.1f,.1f,.9f); segA(.1f,.9f,.53f,.9f);
++                    break;
++                case 'A':
++                    segA(.06f,.9f,.31f,.1f); segA(.31f,.1f,.56f,.9f);
++                    segA(.16f,.61f,.46f,.61f);
++                    break;
++                case 'B':
++                    segA(.1f,.1f,.1f,.9f);
++                    segA(.1f,.1f,.32f,.1f); segA(.1f,.5f,.32f,.5f);
++                    arcA(.32f,.3f,.2f,-Pi/2,Pi/2);
++                    segA(.1f,.9f,.32f,.9f);
++                    arcA(.32f,.7f,.2f,-Pi/2,Pi/2);
++                    break;
 +                case 'E':
 +                    segA(0.11f, 0.10f, 0.11f, 0.90f);
 +                    segA(0.11f, 0.10f, 0.53f, 0.10f);
 +                    segA(0.11f, 0.50f, 0.46f, 0.50f);
 +                    segA(0.11f, 0.90f, 0.53f, 0.90f);
-+                    break;
-+                case 'V':
-+                    segA(0.08f, 0.10f, 0.31f, 0.90f);
-+                    segA(0.54f, 0.10f, 0.31f, 0.90f);
-+                    break;
-+                case 'N':
-+                    segA(0.10f, 0.90f, 0.10f, 0.10f);
-+                    segA(0.10f, 0.10f, 0.52f, 0.90f);
-+                    segA(0.52f, 0.90f, 0.52f, 0.10f);
-+                    break;
-+                case 'T':
-+                    segA(0.07f, 0.10f, 0.55f, 0.10f);
-+                    segA(0.31f, 0.10f, 0.31f, 0.90f);
 +                    break;
 +                default:
 +                    break;
@@ -1081,14 +1091,27 @@ index 0000000..5e0522e
 +
 +                    const float ddx = px - dot_cx;
 +                    const float ddy = py - dot_cy;
-+                    const float dot_d = std::sqrt(ddx * ddx + ddy * ddy);
-+                    if (dot_d < glow_r) {
-+                        const float glow_a = (1.0f - SmoothStep(dot_r * 0.6f, glow_r, dot_d)) * 0.36f;
-+                        BlendPixel(dst, dot_R, dot_G, dot_B, glow_a);
-+                    }
-+                    if (dot_d < dot_r + aa) {
-+                        const float core_a = 1.0f - SmoothStep(dot_r - aa * 0.5f, dot_r + aa * 0.5f, dot_d);
-+                        BlendPixel(dst, dot_R, dot_G, dot_B, core_a);
++                    if (friends_accent) {
++                        // Round head with clear space above a shoulder arch.
++                        if (std::fabs(ddx) < 11.0f * s && std::fabs(ddy) < 13.0f * s) {
++                            const float y = ddy + 6.5f * s;
++                            const float head = std::sqrt(ddx * ddx + y * y) - 4.8f * s;
++                            const float v = ddy - 10.0f * s;
++                            const float arch = std::sqrt(ddx * ddx + v * v) - 9.0f * s;
++                            const float body = std::max(arch, v);
++                            const float d = std::min(head, body);
++                            BlendPixel(dst, dot_R, dot_G, dot_B, 1.0f - SmoothStep(-aa * 0.5f, aa * 0.5f, d));
++                        }
++                    } else {
++                        const float dot_d = std::sqrt(ddx * ddx + ddy * ddy);
++                        if (dot_d < glow_r) {
++                            const float glow_a = (1.0f - SmoothStep(dot_r * 0.6f, glow_r, dot_d)) * 0.36f;
++                            BlendPixel(dst, dot_R, dot_G, dot_B, glow_a);
++                        }
++                        if (dot_d < dot_r + aa) {
++                            const float core_a = 1.0f - SmoothStep(dot_r - aa * 0.5f, dot_r + aa * 0.5f, dot_d);
++                            BlendPixel(dst, dot_R, dot_G, dot_B, core_a);
++                        }
 +                    }
 +
 +                    if (py >= text_y0 - stroke_r - aa && py <= text_y0 + glyph_h + stroke_r + aa &&
@@ -1111,132 +1134,12 @@ index 0000000..5e0522e
 +            }
 +        }
 +
-+        /* Subtle top-left OpenPak twin-dot capsule when a supported game has 0 players online. */
-+        inline void DrawSupportedMark(uint8_t *rgb, int w, int h, float s) {
-+            const float pill_x  = 11.0f * s;
-+            const float pill_y  = 11.0f * s;
-+            const float pill_h  = 28.0f * s;
-+            const float pill_w  = 46.0f * s;
-+            const float pill_r  = pill_h * 0.5f;
-+            const float pill_cx = pill_x + pill_w * 0.5f;
-+            const float pill_cy = pill_y + pill_h * 0.5f;
-+            const float dot_r   = 4.6f * s;
-+            const float d1x     = pill_cx - 8.2f * s;
-+            const float d2x     = pill_cx + 8.2f * s;
-+            const float aa      = 1.0f;
-+
-+            const int x_min = std::max(0, static_cast<int>(std::floor(pill_x - 4.0f * s)));
-+            const int y_min = std::max(0, static_cast<int>(std::floor(pill_y - 3.0f * s)));
-+            const int x_max = std::min(w - 1, static_cast<int>(std::ceil(pill_x + pill_w + 4.0f * s)));
-+            const int y_max = std::min(h - 1, static_cast<int>(std::ceil(pill_y + pill_h + 6.0f * s)));
-+
-+            for (int y = y_min; y <= y_max; ++y) {
-+                const float py = static_cast<float>(y) + 0.5f;
-+                for (int x = x_min; x <= x_max; ++x) {
-+                    const float px = static_cast<float>(x) + 0.5f;
-+                    uint8_t *dst = rgb + (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 3;
-+
-+                    const float sd_sh = SdRoundBox(px, py, pill_cx, pill_cy + 1.8f * s, pill_w * 0.5f, pill_h * 0.5f, pill_r);
-+                    if (sd_sh < 3.5f * s) {
-+                        BlendPixel(dst, 0.0f, 0.0f, 0.0f, (1.0f - SmoothStep(-0.5f * s, 3.5f * s, sd_sh)) * 0.28f);
-+                    }
-+
-+                    const float sd = SdRoundBox(px, py, pill_cx, pill_cy, pill_w * 0.5f, pill_h * 0.5f, pill_r);
-+                    if (sd < aa) {
-+                        BlendPixel(dst, 16.0f, 40.0f, 58.0f, (1.0f - SmoothStep(-aa * 0.5f, aa * 0.5f, sd)) * 0.80f);
-+                        const float rd = std::fabs(sd + 0.8f * s);
-+                        if (rd < 0.8f * s + aa * 0.5f) {
-+                            BlendPixel(dst, 83.0f, 211.0f, 196.0f, (1.0f - SmoothStep(0.55f * s, 0.55f * s + aa, rd)) * 0.45f);
-+                        }
-+                    }
-+
-+                    const float d1 = std::sqrt((px - d1x) * (px - d1x) + (py - pill_cy) * (py - pill_cy));
-+                    if (d1 < dot_r + aa) {
-+                        BlendPixel(dst, 83.0f, 211.0f, 196.0f, 1.0f - SmoothStep(dot_r - aa * 0.5f, dot_r + aa * 0.5f, d1));
-+                    }
-+                    const float d2 = std::sqrt((px - d2x) * (px - d2x) + (py - pill_cy) * (py - pill_cy));
-+                    if (d2 < dot_r + aa) {
-+                        BlendPixel(dst, 255.0f, 255.0f, 255.0f, 1.0f - SmoothStep(dot_r - aa * 0.5f, dot_r + aa * 0.5f, d2));
-+                    }
-+                }
-+            }
-+        }
-+
-+        /* Top-right warm coral-orange "EVENT" pill when an OpenPak live event is active. */
-+        inline void DrawEventPill(uint8_t *rgb, int w, int h, float s) {
-+            constexpr const char kWord[] = "EVENT";
-+            constexpr int kLen = 5;
-+
-+            const float pill_h    = 32.0f * s;
-+            const float pill_r    = pill_h * 0.5f;
-+            const float glyph_h   = 15.0f * s;
-+            const float glyph_w   = glyph_h * 0.62f;
-+            const float glyph_gap = 2.6f * s;
-+            const float stroke_r  = 1.45f * s;
-+            const float text_w    = kLen * glyph_w + (kLen - 1) * glyph_gap;
-+            const float pill_w    = text_w + 22.0f * s;
-+            const float pill_x    = static_cast<float>(w) - 11.0f * s - pill_w;
-+            const float pill_y    = 11.0f * s;
-+            const float pill_cx   = pill_x + pill_w * 0.5f;
-+            const float pill_cy   = pill_y + pill_h * 0.5f;
-+            const float text_x0   = pill_x + (pill_w - text_w) * 0.5f;
-+            const float text_y0   = pill_y + (pill_h - glyph_h) * 0.5f;
-+            const float aa        = 1.0f;
-+
-+            const int x_min = std::max(0, static_cast<int>(std::floor(pill_x - 5.0f * s)));
-+            const int y_min = std::max(0, static_cast<int>(std::floor(pill_y - 4.0f * s)));
-+            const int x_max = std::min(w - 1, static_cast<int>(std::ceil(pill_x + pill_w + 5.0f * s)));
-+            const int y_max = std::min(h - 1, static_cast<int>(std::ceil(pill_y + pill_h + 7.0f * s)));
-+
-+            for (int y = y_min; y <= y_max; ++y) {
-+                const float py = static_cast<float>(y) + 0.5f;
-+                for (int x = x_min; x <= x_max; ++x) {
-+                    const float px = static_cast<float>(x) + 0.5f;
-+                    uint8_t *dst = rgb + (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 3;
-+
-+                    const float sd_sh = SdRoundBox(px, py, pill_cx, pill_cy + 2.0f * s, pill_w * 0.5f, pill_h * 0.5f, pill_r);
-+                    if (sd_sh < 4.0f * s) {
-+                        BlendPixel(dst, 0.0f, 0.0f, 0.0f, (1.0f - SmoothStep(-0.5f * s, 4.0f * s, sd_sh)) * 0.36f);
-+                    }
-+
-+                    const float sd = SdRoundBox(px, py, pill_cx, pill_cy, pill_w * 0.5f, pill_h * 0.5f, pill_r);
-+                    if (sd < aa) {
-+                        const float t = ClampF((px - pill_x) / pill_w, 0.0f, 1.0f);
-+                        const float cr = 232.0f + (245.0f - 232.0f) * t;
-+                        const float cg =  82.0f + (135.0f -  82.0f) * t;
-+                        const float cb =  24.0f + ( 32.0f -  24.0f) * t;
-+                        BlendPixel(dst, cr, cg, cb, (1.0f - SmoothStep(-aa * 0.5f, aa * 0.5f, sd)) * 0.94f);
-+
-+                        const float rd = std::fabs(sd + 0.8f * s);
-+                        if (rd < 0.8f * s + aa * 0.5f) {
-+                            BlendPixel(dst, 255.0f, 240.0f, 210.0f, (1.0f - SmoothStep(0.55f * s, 0.55f * s + aa, rd)) * 0.40f);
-+                        }
-+                    }
-+
-+                    if (py >= text_y0 - stroke_r - aa && py <= text_y0 + glyph_h + stroke_r + aa &&
-+                        px >= text_x0 - stroke_r - aa && px <= text_x0 + text_w + stroke_r + aa) {
-+                        float min_d = 1e6f;
-+                        const float v = (py - text_y0) / glyph_h;
-+                        for (int i = 0; i < kLen; ++i) {
-+                            const float gx = text_x0 + i * (glyph_w + glyph_gap);
-+                            if (px < gx - stroke_r - aa || px > gx + glyph_w + stroke_r + aa) continue;
-+                            const float u = (px - gx) / glyph_w;
-+                            const float gd = GlyphDist(kWord[i], u, v) * glyph_h;
-+                            if (gd < min_d) min_d = gd;
-+                        }
-+                        if (min_d < stroke_r + aa) {
-+                            BlendPixel(dst, 255.0f, 255.0f, 255.0f, 1.0f - SmoothStep(stroke_r - aa * 0.55f, stroke_r + aa * 0.55f, min_d));
-+                        }
-+                    }
-+                }
-+            }
-+        }
-+
-+        /* Bottom-right amber circular upward-arrow badge when an update is available/required. */
-+        inline void DrawUpdateBadge(uint8_t *rgb, int w, int h, float s) {
++        /* The three corner badges share a diameter, inset, shadow and rim. */
++        inline void DrawCornerBadge(uint8_t *rgb, int w, int h, float s, char letter, uint32_t color) {
 +            const float rad = 18.0f * s;
-+            const float cx  = static_cast<float>(w) - 12.0f * s - rad;
-+            const float cy  = static_cast<float>(h) - 12.0f * s - rad;
++            const float inset = 12.0f * s + rad;
++            const float cx  = (letter == 'E' || !letter) ? w - inset : inset;
++            const float cy  = letter == 'E' ? inset : h - inset;
 +            const float sr  = 2.1f * s;
 +            const float aa  = 1.0f;
 +
@@ -1258,13 +1161,23 @@ index 0000000..5e0522e
 +
 +                    const float cd = std::sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy)) - rad;
 +                    if (cd < aa) {
-+                        BlendPixel(dst, 245.0f, 158.0f, 11.0f, (1.0f - SmoothStep(-aa * 0.5f, aa * 0.5f, cd)) * 0.95f);
++                        BlendPixel(dst, color >> 16, (color >> 8) & 255, color & 255, (1.0f - SmoothStep(-aa * 0.5f, aa * 0.5f, cd)) * 0.95f);
 +                        const float rd = std::fabs(cd + 0.9f * s);
 +                        if (rd < 0.9f * s + aa * 0.5f) {
 +                            BlendPixel(dst, 255.0f, 245.0f, 200.0f, (1.0f - SmoothStep(0.6f * s, 0.6f * s + aa, rd)) * 0.45f);
 +                        }
 +                    }
 +
++                    if (letter) {
++                        if (cd < 0) {
++                            const float gh = 20.0f * s;
++                            const float u = (px - cx) / (gh * 0.62f) + 0.5f;
++                            const float v = (py - cy) / gh + 0.5f;
++                            const float dist = GlyphDist(letter, u, v) * gh;
++                            BlendPixel(dst, 255, 255, 255, 1.0f - SmoothStep(sr - 0.5f, sr + 0.5f, dist));
++                        }
++                        continue;
++                    }
 +                    /* Crisp dark upward arrow inside circle. */
 +                    const float d_stem = DistSeg(px, py, cx, cy - 7.5f * s, cx, cy + 8.0f * s);
 +                    const float d_left = DistSeg(px, py, cx, cy - 7.5f * s, cx - 6.8f * s, cy - 0.5f * s);
@@ -1287,16 +1200,19 @@ index 0000000..5e0522e
 +        if (spec.players > 0 && (spec.features & FeatureBadgePill) != 0) {
 +            const bool friends_hl = (spec.friends > 0) && ((spec.features & FeatureFriendsAccent) != 0);
 +            detail::DrawPlayerPill(rgb, w, h, s, spec.players, friends_hl);
-+        } else if (spec.players == 0 && (spec.flags & TileFlagSupported) != 0 && (spec.features & FeatureSupportedMark) != 0) {
-+            detail::DrawSupportedMark(rgb, w, h, s);
++        }
++        if ((spec.features & FeatureSupportedMark) && CatalogueStatus(spec.flags)) {
++            const auto status = CatalogueStatus(spec.flags);
++            detail::DrawCornerBadge(rgb, w, h, s, status == TileLive ? 'L' : status == TileBeta ? 'B' : 'A',
++                                    status == TileLive ? 0x08733d : status == TileBeta ? 0x006e6a : 0xb45309);
 +        }
 +
 +        if ((spec.flags & TileFlagEventLive) != 0 && (spec.features & FeatureEventTag) != 0) {
-+            detail::DrawEventPill(rgb, w, h, s);
++            detail::DrawCornerBadge(rgb, w, h, s, 'E', 0x7638ce);
 +        }
 +
 +        if (spec.has_update && (spec.features & FeatureUpdateBadge) != 0) {
-+            detail::DrawUpdateBadge(rgb, w, h, s);
++            detail::DrawCornerBadge(rgb, w, h, s, 0, 0xf59e0b);
 +        }
 +    }
 +

@@ -233,6 +233,21 @@ for label, bid, want_off, want_size in (
             check(data.startswith(ca_pem) and set(data[len(ca_pem):]) <= {0x0A},
                   f"openpak_d2r_trust {label} payload must be romfs/ca.pem newline-padded")
 
+# 2d2. Grounded v1.13 (01006F301AE9C000, build B46B22D9AC7E567BED7F1330B017C107):
+#      4-byte IPS32 at header-included offset 0x226588C changing FPlatformUserBridgeSwitch::QueryUserInfo
+#      return from `and w0, w19, #0x1` to `mov w0, wzr` (0x2a1f03e0) so ReadFriendList State 11 does not
+#      deadlock waiting on a discarded completion delegate in Switch-only mode.
+grounded_ips = os.path.join(
+    ROOT,
+    "romfs/patches/exefs_patches/openpak_grounded_friends",
+    "B46B22D9AC7E567BED7F1330B017C10700000000.ips",
+)
+check(os.path.exists(grounded_ips), "openpak_grounded_friends IPS missing")
+if os.path.exists(grounded_ips):
+    recs = parse_ips32(grounded_ips)
+    check(len(recs) == 1 and recs[0] == (0x226588C, b"\xE0\x03\x1F\x2A"),
+          f"openpak_grounded_friends IPS record unexpected: {recs!r}")
+
 # 2e. Every shipped .ips filename must satisfy Atmosphere's IsIpsFileForModule rules:
 #     valid hex build id, even length, 2..64 hex chars (1..32 bytes), and every file
 #     must parse cleanly as IPS (PATCH..EOF) or IPS32 (IPS32..EEOF).

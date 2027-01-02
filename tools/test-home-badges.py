@@ -6,8 +6,11 @@ import tempfile
 
 patch = Path(__file__).with_name('atmosphere-ns-online-badges.patch')
 with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR', '.')) as directory:
+    # Git skips paths outside the current prefix when CI creates this
+    # temporary directory inside the checkout. Apply as a standalone patch.
+    env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(Path(directory).resolve().parent))
     subprocess.run(['git', 'apply', '--include=*/ns_online_badge_core.hpp',
-                    str(patch.resolve())], cwd=directory, check=True)
+                    str(patch.resolve())], cwd=directory, env=env, check=True)
     header = next(Path(directory).rglob('ns_online_badge_core.hpp'))
     subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
                     '-include', str(header.resolve()), '-x', 'c++', '-', '-o', 'tiles'],

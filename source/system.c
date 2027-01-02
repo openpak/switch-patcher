@@ -637,6 +637,79 @@ static uint32_t qlaunch_brand_crc32(const uint8_t *data, size_t size) {
     return ~crc;
 }
 
+// Stage both files together, outside the live GameShare override. Never merge
+// with an existing title, even a manually installed copy of the same version.
+#define REWARDS_DIR "/atmosphere/contents/0100000000001048"
+#define REWARDS_STAGE STATE "/rewards-stage"
+#define REWARDS_MARK "/openpak-rewards.managed"
+#define REWARDS_ID "OpenPak Rewards v0.2.0\n"
+static const struct { const char *asset, *file, *digest; } rewards_files[] = {
+    { ASSET "system/openpak-rewards.nsp", "/exefs.nsp",
+      "81a39283aa060129434eb69ab5f696a9e136edc62399c641e369dde0e878691e" },
+    { ASSET "system/openpak-rewards-romfs.bin", "/romfs.bin",
+      "ecd65fb54abd04ca0bf13d334a821e7472b8ecc748534f375ed9ed278427b6cb" },
+};
+
+static bool rewards_clean_stage(void) {
+    if (!exists(REWARDS_STAGE)) return true;
+    if (!same_file(REWARDS_STAGE REWARDS_MARK,REWARDS_ID,sizeof(REWARDS_ID)-1)) return false;
+    return erase(REWARDS_STAGE "/exefs.nsp") && erase(REWARDS_STAGE "/romfs.bin") &&
+           erase(REWARDS_STAGE REWARDS_MARK) && erase(REWARDS_STAGE);
+}
+
+#ifdef OPENPAK_HOST_TEST
+#define REWARDS_SCOPE
+#else
+#define REWARDS_SCOPE static
+#endif
+REWARDS_SCOPE bool rewards_install(void) {
+    if (exists(REWARDS_DIR)) return true;
+    if (!rewards_clean_stage() ||
+        !write_file(REWARDS_STAGE REWARDS_MARK,REWARDS_ID,sizeof(REWARDS_ID)-1)) return false;
+    for (size_t i=0;i<sizeof(rewards_files)/sizeof(rewards_files[0]);i++) {
+        char dest[256]; size_t n=0;
+        snprintf(dest,sizeof(dest),REWARDS_STAGE "%s",rewards_files[i].file);
+        uint8_t *data=read_file(rewards_files[i].asset,&n,true);
+        bool ok=data && fingerprint(data,n,rewards_files[i].digest) && write_file(dest,data,n);
+        free(data);
+        if (!ok) { rewards_clean_stage(); return false; }
+    }
+    char parent[512];path(parent,"/atmosphere/contents");
+    if ((mkdir(parent,0777) && errno!=EEXIST) || exists(REWARDS_DIR) ||
+        !move(REWARDS_STAGE,REWARDS_DIR)) {
+        rewards_clean_stage();
+        return false;
+    }
+    return true;
+}
+
+REWARDS_SCOPE bool rewards_remove(void) {
+    if (!same_file(REWARDS_DIR REWARDS_MARK,REWARDS_ID,sizeof(REWARDS_ID)-1)) return true;
+    for (size_t i=0;i<sizeof(rewards_files)/sizeof(rewards_files[0]);i++) {
+        char file[256];size_t n=0;
+        snprintf(file,sizeof(file),REWARDS_DIR "%s",rewards_files[i].file);
+        uint8_t *data=read_file(file,&n,false);
+        if (!data) return false;
+        bool ours=fingerprint(data,n,rewards_files[i].digest);
+        free(data);
+        if (!ours) return true;
+    }
+    char full[512];path(full,REWARDS_DIR);
+    DIR *dir=opendir(full);
+    if (!dir) return false;
+    bool extra=false;
+    errno=0;
+    for (struct dirent *e; (e=readdir(dir));) {
+        const char *s=e->d_name;
+        if (strcmp(s,".") && strcmp(s,"..") && strcmp(s,REWARDS_MARK+1) &&
+            strcmp(s,"exefs.nsp") && strcmp(s,"romfs.bin")) { extra=true; break; }
+    }
+    bool ok=!errno;
+    closedir(dir);
+    if (extra || !ok) return extra;
+    return !exists(REWARDS_STAGE) && move(REWARDS_DIR,REWARDS_STAGE) && rewards_clean_stage();
+}
+
 static bool qlaunch_brand_remove(void);
 
 static bool qlaunch_brand_install_theme(int theme) {
@@ -1664,6 +1737,10 @@ bool openpak_system_install(char *err,int errlen) {
     ok=true;
 done:
     free(base);free(kip);free(loader);free(fusee);free(previous);free(source);free(ca);free(store);
+    if(ok && !rewards_install()) {
+        snprintf(err,errlen,"System updated, but Rewards could not be installed. Check SD space and retry.");
+        return false;
+    }
     if(!ok)snprintf(err,errlen,"%s",failure);
     return ok;
 }
@@ -1988,6 +2065,10 @@ static bool system_remove(char *err,int errlen) {
 }
 bool openpak_system_remove(char *err,int errlen) {
     ksp_note[0]='\0';
+    if(!rewards_remove()) {
+        snprintf(err,errlen,"Could not remove the Rewards applet. Check the SD card and retry.");
+        return false;
+    }
     if(!system_remove(err,errlen))return false;
     // After hekate_ipl.ini is back: hekate must never be asked for a set patches.ini no longer has.
     ksp_remove();

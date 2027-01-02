@@ -224,6 +224,39 @@ with tempfile.TemporaryDirectory(prefix='openpak-system-test-') as directory:
     overlay.parent.mkdir(parents=True)
     # Keep the bytes alive: openpak_root holds a pointer into this object, not a copy.
     guard_bytes=str(guard).encode();c.c_char_p.in_dll(api,'openpak_root').value=guard_bytes
+    # Exercise the actual release files without needing a console dump.
+    api.rewards_install.restype=api.rewards_remove.restype=c.c_bool
+    rewards=guard/'atmosphere/contents/0100000000001048'
+    stage=guard/'switch/openpak/system/rewards-stage'
+    assert api.rewards_install() and not stage.exists()
+    for live,asset in [('exefs.nsp','openpak-rewards.nsp'),('romfs.bin','openpak-rewards-romfs.bin')]:
+        assert (rewards/live).read_bytes()==(repo/'romfs/system'/asset).read_bytes()
+    marker=rewards/'openpak-rewards.managed'
+    assert marker.exists() and api.rewards_install()
+    (rewards/'custom').touch()
+    assert api.rewards_remove() and marker.exists()
+    (rewards/'custom').unlink()
+    assert api.rewards_remove() and not rewards.exists()
+    rewards.mkdir()
+    (rewards/'exefs.nsp').write_bytes(b'other applet')
+    assert api.rewards_install() and api.rewards_remove()
+    assert (rewards/'exefs.nsp').read_bytes()==b'other applet' and not marker.exists()
+    (rewards/'exefs.nsp').unlink();rewards.rmdir()
+    bad=tmp/'broken-rewards/romfs/system'
+    bad.mkdir(parents=True)
+    (bad/'openpak-rewards.nsp').write_bytes((repo/'romfs/system/openpak-rewards.nsp').read_bytes())
+    (bad/'openpak-rewards-romfs.bin').write_bytes(b'corrupt')
+    os.chdir(bad.parent.parent)
+    try:
+        assert not api.rewards_install() and not rewards.exists() and not stage.exists()
+    finally:
+        os.chdir(repo)
+    assert api.rewards_install()
+    rewards.rename(stage)
+    assert api.rewards_install() and marker.exists()
+    (rewards/'exefs.nsp').write_bytes(b'modified')
+    assert api.rewards_remove() and (rewards/'exefs.nsp').read_bytes()==b'modified'
+    print('PASS: Rewards installation, retry, removal, corrupted assets and foreign applets')
     real_ca=(repo/'romfs/ca.der').read_bytes()
     assert api.openpak_store_file_is_ours()                                     # nothing there to preserve
     ours=transform_with(source,real_ca)

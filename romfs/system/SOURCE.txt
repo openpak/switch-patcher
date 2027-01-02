@@ -104,3 +104,8 @@ tools/atmosphere-qlaunch-brand.patch, tools/atmosphere-ns-online-badges.patch an
 tools/build-system-module.sh.
 Atmosphere's license is included as LICENSE.Atmosphere.
 These assets contain open-source Atmosphere code, not Nintendo firmware.
+
+OpenPak Rewards v0.2.0 (AGPL-3.0-only)
+https://github.com/openpak/switch-rewards/releases/tag/v0.2.0
+Assets openpak-rewards.nsp and openpak-rewards-romfs.bin are unmodified.
+Digests are pinned in source/system.c and verified against SHA256SUMS.txt.
